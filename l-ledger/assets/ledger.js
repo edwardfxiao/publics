@@ -722,7 +722,7 @@ function displayDB({columns,records},label){
   state.columns=columns;state.records=records;
   $('ledger').hidden=!loaded;
   $('upload-view').hidden=loaded;
-  document.title=loaded?document.querySelector('#ledger h1').textContent:'Ledger';
+  document.title=loaded?document.querySelector('#ledger h1').textContent:'上传文件';
   $('upload-error').hidden=true;$('upload-error').textContent='';
   $('empty').textContent=records.length?'没有符合条件的购买记录。':'这份 CSV 没有购买记录。';
   buildOptions();clearFilters();$('source').textContent=label;showNotice('');
