@@ -356,7 +356,7 @@ function selectOptions(id,label,values){
   choices.set(id,options);
   setChoiceValue($(id),'');
 }
-function showChoice(trigger){
+function showChoice(trigger,event){
   if(trigger.id==='brand-choice'){
     window.openLedgerChoice({
       trigger,multi:true,query:brandQuery,
@@ -369,7 +369,7 @@ function showChoice(trigger){
         else state.brands.add(value);
         changeFilter();
       },
-    });
+    },event);
     return;
   }
   window.openLedgerChoice({
@@ -378,15 +378,15 @@ function showChoice(trigger){
       setChoiceValue(trigger,value);
       trigger.dispatchEvent(new Event('change',{bubbles:true}));
     },
-  });
+  },event);
 }
 choices.set('page-size',[10,20,50,100].map(n=>({value:String(n),label:n+' 条'})).concat({value:'all',label:'全部'}));
 setChoiceValue($('page-size'),'all');
 for(const trigger of document.querySelectorAll('[data-choice]')){
-  trigger.onclick=()=>showChoice(trigger);
+  trigger.onclick=event=>showChoice(trigger,event);
   trigger.onkeydown=event=>{
     if(event.key!=='ArrowDown' && event.key!=='ArrowUp')return;
-    event.preventDefault();showChoice(trigger);
+    event.preventDefault();showChoice(trigger,event);
   };
 }
 function showNotice(text){
