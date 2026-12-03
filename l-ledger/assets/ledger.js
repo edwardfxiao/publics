@@ -187,27 +187,6 @@ function badge(label, colorClass) {
   if(colorClass)el.classList.add(colorClass);
   return el;
 }
-function parseCSV(text) {
-  text=text.replace(/^\uFEFF/,'');
-  const all=[]; let row=[], value='', quoted=false, closed=false;
-  function field(){row.push(value);value='';closed=false;}
-  function line(){field();if(row.some(v=>v!=='')) all.push(row);row=[];}
-  for(let i=0;i<text.length;i++){
-    const c=text[i];
-    if(quoted){
-      if(c!=='"') value+=c;
-      else if(text[i+1]==='"'){value+='"';i++;}
-      else {quoted=false;closed=true;}
-    } else if(c===',') field();
-    else if(c==='\r'||c==='\n'){if(c==='\r'&&text[i+1]==='\n')i++;line();}
-    else if(c==='"'&&!closed&&value==='')quoted=true;
-    else if(closed||c==='"') throw Error('引号格式有误，位于第 '+(all.length+1)+' 行记录附近。');
-    else value+=c;
-  }
-  if(quoted) throw Error('有一处字段引号未闭合。');
-  if(row.length||value!==''||closed)line();
-  return all;
-}
 function parseDB(text){
   const [columns,...table]=parseCSV(text);
   if(!columns)throw Error('文件为空。');
@@ -282,6 +261,7 @@ function indexBottlings(records){
       if(!['www.whiskybase.com','whiskybase.com'].includes(u.hostname))return '';
       return u.pathname.match(/\/whisky\/(?:WB)?(\d+)(?:\/|$)/i)?.[1]||'';
     }).filter(Boolean);
+    record.hasWbEntry=ids.length>0;
     const tasting=match==='各酒款参考';
     const matched=match==='对应版本'||match==='同款条目参考'&&!cask;
     record.bottlings=tasting?ids.map(id=>'wb:'+id):matched&&ids.length===1?['wb:'+ids[0]]:[];
@@ -296,7 +276,6 @@ function indexBottlings(records){
     record.bottlings=sameName?.size===1?[...sameName]:['name:'+record.bottlingName];
   }
 }
-function validScore(s){return typeof s==='string' && /^\d{1,3}(?:\.\d{1,2})?$/.test(s) && Number(s)<=100;}
 function percentageList(s,issue){
   if(!s.trim())return [];
   return s.split('|').map(t=>{const s=t.trim();if(!validScore(s))throw issue('度数或评分超出 0 至 100 的范围。');return Number(s);});
@@ -464,19 +443,24 @@ function filterGroup(label,values,makeTag=badge){
   return item;
 }
 function renderFilterSummary(query,excludeKinds,rangeDescriptions){
-  const conditions=[];
-  if(query)conditions.push(filterGroup('搜索',[query]));
+  const conditions=[],kinds=state.kinds.size?[...state.kinds]:['全部'];
+  const scope=[(excludeKinds?'排除':'')+kinds.join('、')];
+  function addFilter(label,values){
+    conditions.push(filterGroup(label,values));
+    scope.push((label?label+' ':'')+values.join('、'));
+  }
+  if(query)addFilter('搜索',[query]);
   if(state.kinds.size||excludeKinds){
-    const kinds=state.kinds.size?[...state.kinds]:['全部'];
     conditions.push(filterGroup(excludeKinds?'排除购买类型':'购买类型',kinds,kindTag));
   }
-  if(state.brands.size)conditions.push(filterGroup('品牌',[...state.brands].map(brandLabel)));
+  if(state.brands.size)addFilter('品牌',[...state.brands].map(brandLabel));
   for(const select of filterSelects){
     if(!select.value)continue;
     const label=select.dataset.choice,option=select.querySelector('[data-choice-label]').textContent;
-    conditions.push(filterGroup(option.startsWith(label)?'':label,[option]));
+    addFilter(option.startsWith(label)?'':label,[option]);
   }
-  for(const [label,bounds] of rangeDescriptions)conditions.push(filterGroup(label,[bounds]));
+  for(const [label,bounds] of rangeDescriptions)addFilter(label,[bounds]);
+  state.exportScope=scope.join('-');
   if(!conditions.length)conditions.push(node('li','全部记录'));
   $('active-filters').replaceChildren(...conditions);
 }
@@ -575,11 +559,17 @@ function recordOrder(field,ascending){
     return (ascending?difference:-difference)||a.index-b.index;
   };
 }
-function chooseSort(field,toggle){
-  const same=field===$('sort').value;
-  const descending=toggle&&same?$('sort-direction').value==='asc':descendingFirst.has(field);
-  setChoiceValue($('sort'),field);
-  $('sort-direction').value=descending?'desc':'asc';
+function sortDirectionFor(field,advance){
+  if(!field)return '';
+  const first=descendingFirst.has(field)?'desc':'asc';
+  if(!advance || field!==$('sort').value)return first;
+  if($('sort-direction').value!==first)return '';
+  return first==='desc'?'asc':'desc';
+}
+function chooseSort(field,advance){
+  const direction=sortDirectionFor(field,advance);
+  setChoiceValue($('sort'),direction?field:'');
+  $('sort-direction').value=direction||'asc';
   changeFilter();
 }
 const sortButtons=document.querySelectorAll('th button[data-sort-field]');
@@ -610,10 +600,22 @@ function run(){
   $('sort-direction').disabled=!field;
   $('reset-sort').hidden=!field;
   $('sort-direction').textContent=ascending?'升序 ↑':'降序 ↓';
-  $('sort-direction').title=field?(ascending?'切换为降序':'切换为升序'):'选择排序字段';
+  const nextDirection=sortDirectionFor(field,true);
+  const nextAction=nextDirection==='asc'?'切换为升序':nextDirection==='desc'?'切换为降序':'恢复账本顺序';
+  $('sort-direction').title=field?nextAction:'选择排序字段';
+  resultTable.tHead.querySelector('[aria-sort]')?.removeAttribute('aria-sort');
   for(const button of sortButtons){
-    if(button.dataset.sortField===field)button.parentElement.setAttribute('aria-sort',ascending?'ascending':'descending');
-    else button.parentElement.removeAttribute('aria-sort');
+    if(button.dataset.sortField===field){
+      const direction=ascending?'ascending':'descending';
+      button.closest('th').setAttribute('aria-sort',direction);
+      button.dataset.direction=direction;
+      button.title=nextAction;
+      button.setAttribute('aria-label',button.textContent+'，当前'+(ascending?'升序':'降序')+'，点击'+nextAction);
+    }else{
+      delete button.dataset.direction;
+      button.removeAttribute('title');
+      button.removeAttribute('aria-label');
+    }
   }
   state.displayRows=groupPurchases(filtered,field);
   if(field){
@@ -635,7 +637,8 @@ function run(){
   $('count').textContent=display.format(filtered.length);
   $('brands-count').textContent=display.format(new Set(filtered.flatMap(x=>x.brands)).size);
   $('bottlings-count').textContent=display.format(new Set(filtered.flatMap(x=>x.bottlings)).size);
-  $('export').disabled=!filtered.length;$('export-all').disabled=!state.records.length; renderPage();
+  $('export').disabled=$('export-scores').disabled=!filtered.length;
+  $('export-all').disabled=!state.records.length; renderPage();
 }
 function detailsRow(x){
   const tr=node('tr',undefined,'expanded'),td=node('td');tr.id='record-details-'+x.id;td.colSpan=8;const dl=node('dl',undefined,'facts');
@@ -729,9 +732,28 @@ function displayDB({columns,records},label){
   updateBackToTop();
 }
 let loadSequence=0;
+let rankingFile=null;
+$('rank-open').onclick=()=>{
+  if(!rankingFile)return;
+  const ticket=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
+  const ranking=window.open('ranking.html#'+ticket,'_blank');
+  if(!ranking){showNotice('请允许打开排序页，或直接打开 ranking.html 并选择账本 CSV。');return;}
+  const file=rankingFile;
+  const edits=state.records.filter(x=>x.r[userColumn]!==x.inputScore).map(x=>[x.id,x.r[userColumn]]);
+  const receive=event=>{
+    if(event.source!==ranking || event.data?.rankingTicket!==ticket || !event.ports[0])return;
+    if(location.protocol!=='file:' && event.origin!==location.origin)return;
+    event.ports[0].postMessage({...file,edits});
+    event.ports[0].close();cleanup();
+  };
+  const cleanup=()=>{window.removeEventListener('message',receive);clearTimeout(timer);};
+  window.addEventListener('message',receive);
+  const timer=setTimeout(cleanup,30000);
+};
 $('upload').onclick=$('load').onclick=()=>$('file').click();
 $('unload-db').onclick=()=>{
   ++loadSequence;
+  rankingFile=null;
   if($('photo-dialog').open)$('photo-dialog').close();
   $('photo-gallery').replaceChildren();$('photo-title').textContent='';$('photo-note').textContent='';
   displayDB({columns:[],records:[]},'');
@@ -744,6 +766,7 @@ $('file').onchange=async event=>{
     const text=await f.text();
     if(seq!==loadSequence)return;
     displayDB(parseDB(text),'当前文件 · '+f.name);
+    rankingFile={name:f.name,text};
     $('load').focus({preventScroll:true});
   }catch(e){
     if(seq!==loadSequence)return;
@@ -787,12 +810,49 @@ function subtotalReport(records){
   rows.push({'中文酒名':'合计','小计':sumMoney(records,'paid').toFixed(2)});
   return [summaryColumns,...rows.map(row=>summaryColumns.map(column=>row[column]||''))];
 }
-function downloadCsv(rows,filename){
-  const escape=v=>/[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
-  const csv='\uFEFF'+rows.map(row=>row.map(escape).join(',')).join('\r\n')+'\r\n';
-  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=node('a');
-  a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+const scoreOptions=$('score-export-options');
+function filteredCsvName(prefix,suffix){
+  const scope=state.exportScope.replace(/\s*\/\s*/gu,'／').replace(/[<>:"\\|?*\u0000-\u001f\u007f]/gu,'_').replace(/\s+/gu,' ').trim();
+  const encoder=new TextEncoder();
+  const end='-'+suffix+'.csv';
+  const start=prefix+'-';
+  if(encoder.encode(start+scope+end).length<=240)return start+scope+end;
+  // Keep the export options, count and extension intact even with long search terms.
+  let remaining=240-encoder.encode(start+'…'+end).length,shortScope='';
+  for(const char of scope){
+    const size=encoder.encode(char).length;
+    if(size>remaining)break;
+    shortScope+=char;remaining-=size;
+  }
+  return start+shortScope+'…'+end;
 }
+function scoreExportRecords(){
+  return $('score-export-wb-only').checked?state.matches.filter(x=>x.hasWbEntry):state.matches.slice();
+}
+function updateScoreExportCount(){
+  const count=scoreExportRecords().length;
+  $('score-export-count').textContent='当前筛选 '+state.matches.length+' 条，将导出 '+count+' 条。';
+  $('score-export-save').disabled=count===0;
+}
+$('export-scores').onclick=()=>{
+  const sort=$('sort').value;
+  if(sort===scoreColumn||sort===userColumn)scoreOptions.elements.order.value=sort;
+  updateScoreExportCount();
+  $('score-export-dialog').showModal();
+};
+$('score-export-wb-only').onchange=updateScoreExportCount;
+scoreOptions.onsubmit=event=>{
+  if(event.submitter?.value!=='download')return;
+  const records=scoreExportRecords();
+  if(!records.length)return;
+  const order=scoreOptions.elements.order.value;
+  const columns=['中文酒名','英文酒名',order];
+  records.sort(recordOrder(order,false));
+  const rows=records.map(x=>columns.map(column=>x.r[column]));
+  const wbFilter=$('score-export-wb-only').checked?'仅有WB条目-':'';
+  const suffix=wbFilter+(order===scoreColumn?'WB评分':'个人评分')+'降序-'+rows.length+'条';
+  downloadCsv([columns,...rows],filteredCsvName('筛选评分',suffix));
+};
 const exportDialog=$('export-dialog');
 function openExport(event){
   exportDialog.dataset.scope=event.currentTarget.id;
@@ -806,11 +866,10 @@ $('export-options').onsubmit=event=>{
   const full=exportDialog.dataset.scope==='export-all';
   const records=full?state.records:state.matches;
   if(!records.length)return;
-  const prefix='威士忌筛选结果-'+records.length+'条';
   if(format==='summary'){
-    downloadCsv(subtotalReport(records),full?'Whisky.Purchases.With.Sample.Subtotals.csv':prefix+'-含订单小计.csv');
+    downloadCsv(subtotalReport(records),full?'Whisky.Purchases.With.Sample.Subtotals.csv':filteredCsvName('威士忌筛选结果',records.length+'条-含订单小计'));
   }else{
-    downloadCsv(detailedReport(records),full?'Whisky.Database.csv':prefix+'.csv');
+    downloadCsv(detailedReport(records),full?'Whisky.Database.csv':filteredCsvName('威士忌筛选结果',records.length+'条'));
   }
 };
 $('clear').onclick=clearFilters;$('query').oninput=changeFilter;
