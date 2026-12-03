@@ -280,20 +280,31 @@ function percentageList(s,issue){
   if(!s.trim())return [];
   return s.split('|').map(t=>{const s=t.trim();if(!validScore(s))throw issue('度数或评分超出 0 至 100 的范围。');return Number(s);});
 }
-function ratingLinks(r,compact=false){
+function ratingLinks(r,layout='detail'){
   const box=node('span',undefined,'wb-links'), urls=links(r['Whiskybase链接']),scores=links(r[scoreColumn]),names=links(r['瓶图酒款']);
-  urls.forEach((url,i)=>{
-    const safe=webAddress(url);
-    if(!safe || !['www.whiskybase.com','whiskybase.com'].includes(new URL(safe).hostname))return;
+  const column=layout==='column', match=r['Whiskybase匹配']||'';
+  const qualifier=match.includes('待核对')?'待核对':match.includes('参考')?'参考':'';
+  const count=column?Math.max(urls.length,scores.length):urls.length;
+  for(let i=0;i<count;i++){
+    const safe=webAddress(urls[i]);
+    if(!safe || !['www.whiskybase.com','whiskybase.com'].includes(new URL(safe).hostname)){
+      if(column&&scores[i])box.append(node('b',scores[i]));
+      continue;
+    }
     const label=urls.length>1?(names[i]||'酒款 '+(i+1))+' · ':'';
-    const match=r['Whiskybase匹配']||'';
-    const qualifier=match.includes('待核对')?'（待核对）':match.includes('参考')?' 参考':'';
-    const compactLabel=(urls.length>1?'WB '+(i+1)+' · ':'WB ')+(scores[i]||'条目')+qualifier;
-    const a=node('a',compact?compactLabel:label+(scores[i]?scores[i]+' / 100':'查看条目'));
-    if(compact && label)a.setAttribute('aria-label',label+compactLabel);
+    const score=scores[i]||'条目';
+    const compactLabel=(urls.length>1?'WB '+(i+1)+' · ':'WB ')+score+(qualifier?' '+qualifier:'');
+    const a=node('a',label+(scores[i]?scores[i]+' / 100':'查看条目'));
+    if(layout!=='detail'){
+      if(column)a.replaceChildren(scores[i]?node('b',score):score);
+      else a.textContent=compactLabel;
+      a.setAttribute('aria-label',(label||r['中文酒名']+' · ')+compactLabel);
+    }
     a.href=safe;a.target='_blank';a.rel='noopener noreferrer';
-    if(box.childNodes.length)box.append(document.createTextNode(' · '));box.append(a);
-  });
+    if(!column&&box.hasChildNodes())box.append(document.createTextNode(' · '));
+    box.append(a);
+  }
+  if(column&&box.hasChildNodes()&&qualifier)box.append(node('small',qualifier));
   return box;
 }
 function ratingEditor(x){
@@ -603,14 +614,14 @@ function run(){
   const nextDirection=sortDirectionFor(field,true);
   const nextAction=nextDirection==='asc'?'切换为升序':nextDirection==='desc'?'切换为降序':'恢复账本顺序';
   $('sort-direction').title=field?nextAction:'选择排序字段';
-  resultTable.tHead.querySelector('[aria-sort]')?.removeAttribute('aria-sort');
+  for(const th of resultTable.tHead.querySelectorAll('[aria-sort]'))th.removeAttribute('aria-sort');
   for(const button of sortButtons){
     if(button.dataset.sortField===field){
       const direction=ascending?'ascending':'descending';
       button.closest('th').setAttribute('aria-sort',direction);
       button.dataset.direction=direction;
       button.title=nextAction;
-      button.setAttribute('aria-label',button.textContent+'，当前'+(ascending?'升序':'降序')+'，点击'+nextAction);
+      button.setAttribute('aria-label',field+'，当前'+(ascending?'升序':'降序')+'，点击'+nextAction);
     }else{
       delete button.dataset.direction;
       button.removeAttribute('title');
@@ -675,7 +686,7 @@ function appendPurchase(fragment,x,member=false){
     const titleBlock=node('div');titleBlock.append(button,node('span',x.r['英文酒名'],'english'));
     const meta=node('div',undefined,'rating-meta');
     if(x.strength.length)meta.append(node('span',x.strength.map(n=>n+'%').join(' / ')));
-    const refs=ratingLinks(x.r,true);
+    const refs=ratingLinks(x.r,'inline');
     if(refs.childNodes.length)meta.append(refs);
     if(['系列参考','候选条目配图'].includes(imageStatus(x.r)) && ps.length)meta.append(node('span',imageStatus(x.r)));
     const my=node('button',x.r[userColumn]===''?'个人评分':('我的 '+x.r[userColumn]),'rate-link');
@@ -695,16 +706,21 @@ function appendPurchase(fragment,x,member=false){
       const toggle=node('button',isOpen?'收起明细':x.items.length+' 笔明细','rate-link');
       toggle.type='button';toggle.setAttribute('aria-expanded',String(isOpen));toggle.onclick=button.onclick;
       meta.append(toggle);
-      titleBlock.append(node('span','均价 '+currency.format(x.price)+' '+x.priceNotes,'mobile-average'));
     }else meta.append(my);
     titleBlock.append(meta);
     const card=node('div',undefined,'wine-card');card.append(photoBtn,titleBlock);name.append(card);tr.append(name);
-    const type=node('td');
-    type.append(kindTag(x.kind));tr.append(type,node('td',x.brands.join(' / '),'dim'));
+    const wb=node('td',undefined,'num mobile-score'), wbRefs=ratingLinks(x.r,'column');
+    wb.append(wbRefs.hasChildNodes()?wbRefs:'—');
+    const personal=node('td',undefined,'num mobile-score');
+    personal.append(x.r[userColumn]?node('b',x.r[userColumn]):'—');
+    tr.append(wb,personal);
+    const type=node('td',undefined,'desktop-cell');
+    type.append(kindTag(x.kind));tr.append(type,node('td',x.brands.join(' / '),'dim desktop-cell'));
     const specs=x.specs.map(v=>display.format(v)+' mL').join(' / ')+(x.r['容量状态']==='部分已知'?' + 未知':'');
-    const unitPrice=node('td',(x.items?'均价 ':'')+currency.format(x.price),'num');
+    const unitPrice=node('td',(x.items?'均价 ':'')+currency.format(x.price),'num unit-price');
+    unitPrice.append(node('small',specs||'未知','mobile-size'));
     if(x.items)unitPrice.append(node('span',x.priceNotes,'price-breakdown'));
-    tr.append(node('td',specs||'未知','num'),node('td',display.format(x.quantity)+' '+x.r['数量单位'],'num'),unitPrice,node('td',currency.format(x.amount),'num'),node('td',currency.format(x.paid),'num paid'));
+    tr.append(node('td',specs||'未知','num desktop-cell'),node('td',display.format(x.quantity)+' '+x.r['数量单位'],'num desktop-cell'),unitPrice,node('td',currency.format(x.amount),'num desktop-cell'),node('td',currency.format(x.paid),'num paid'));
     fragment.append(tr);
     if(x.items&&isOpen)for(const item of x.items)appendPurchase(fragment,item,true);
     else if(!x.items&&isOpen)fragment.append(detailsRow(x));
