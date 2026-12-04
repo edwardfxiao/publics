@@ -138,38 +138,8 @@ function openPhotos(r){
 }
 $('photo-close').onclick=()=>$('photo-dialog').close();
 $('photo-dialog').onclick=e=>{if(e.target===$('photo-dialog'))$('photo-dialog').close();};
-const normalize = s => String(s).normalize('NFKC').toLowerCase().replace(/[’‘]/g,"'").trim();
-const categoryLabels = new Map([
-  ['whisky', 'Whisky（全部威士忌）'], ['bourbon', 'Bourbon（波本威士忌）'],
-  ['scotch', 'Scotch（苏格兰威士忌）'], ['rum', 'Rum（朗姆酒）']
-]);
-const categoryAliases = new Map([
-  ['whiskey', 'whisky'], ['威士忌', 'whisky'], ['苏格兰威士忌', 'scotch'], ['scotch whisky', 'scotch'],
-  ['波本', 'bourbon'], ['波本威士忌', 'bourbon'], ['bourbon whiskey', 'bourbon'], ['bourbon whisky', 'bourbon'],
-  ['朗姆', 'rum'], ['朗姆酒', 'rum']
-]);
-const scotchBrands = new Set([
-  'Aberlour', 'Ardbeg', 'Arran', 'Aultmore', 'Balvenie', 'Benriach', 'Bowmore', 'Bunnahabhain',
-  'Caol Ila', 'Clynelish', 'Craigellachie', 'Dalmore', 'Dewar’s', 'Edradour', 'GlenAllachie',
-  'GlenDronach', 'Glenfarclas', 'Glengoyne', 'Glenlivet', 'Glenmorangie', 'Johnnie Walker',
-  'Kilchoman', 'Lagavulin', 'Laphroaig', 'Macallan', 'Mortlach', 'Springbank', 'Tamdhu'
-].map(normalize));
-const bourbonBottlings = new Set([
-  'Buffalo Trace Bourbon', 'Maker’s Mark 46', 'Michter’s Bourbon', 'Wild Turkey Rare Breed'
-].map(normalize));
-function drinkCategory(record, brands) {
-  const raw = record['品类'].trim();
-  const key = normalize(raw);
-  const category = categoryAliases.get(key) || (categoryLabels.has(key) ? key : raw);
-  if (category !== 'whisky') return category;
-  const version = normalize(record['酒款 / 版本']);
-  if (version === 'bourbon' || categoryAliases.get(version) === 'bourbon' ||
-      bourbonBottlings.has(normalize(record['英文酒名']))) return 'bourbon';
-  if (brands.length && brands.every(brand => scotchBrands.has(normalize(brand)))) return 'scotch';
-  return 'whisky';
-}
 function categoryMatches(selected, category) {
-  if (selected === 'whisky') return ['whisky', 'bourbon', 'scotch'].includes(category) || /(?:威士忌|\bwhiskeys?|\bwhiskies|\bwhisky)$/i.test(category);
+  if (selected === 'whisky') return ['whisky', 'bourbon', 'scotch', 'tennessee'].includes(category) || /(?:威士忌|\bwhiskeys?|\bwhiskies|\bwhisky)$/i.test(category);
   return !selected || selected === category;
 }
 function node(tag,label,style) {
@@ -217,8 +187,9 @@ function parseDB(text){
     if(!columns.includes('Whiskybase链接'))r['Whiskybase链接']=r['参考条目']||'';
     for(const k of modernColumns)r[k]??='';
     const strength=percentageList(r[abvColumn],issue),community=percentageList(r[scoreColumn],issue);
+    const category=drinkCategory(r), canRate=isPersonalRatingCategory(category);
     const inputScore=r[userColumn].trim();
-    if(inputScore&&!validScore(inputScore))throw issue('个人评分须在 0 至 100 之间，最多两位小数。');
+    if(canRate&&inputScore&&!validScore(inputScore))throw issue('个人评分须在 0 至 100 之间，最多两位小数。');
     // Keep existing personal ratings accessible when a bottling name is corrected.
     let ratingName=r['英文酒名'];
     if(id==='W0022'&&ratingName==='The GlenAllachie 10 Year Old Cask Strength Batch 10') ratingName='The GlenAllachie 10 Year Old Cask Strength';
@@ -226,10 +197,12 @@ function parseDB(text){
     if(id==='W0124'&&ratingName==='The Glenlivet 12 Year Old Double Oak') ratingName='The Glenlivet 12 Year Old Sherry Cask';
     if(['W0020','W0021','W0070'].includes(id)&&ratingName==='Dewar’s Double Double 21 Year Old') ratingName='Dewar’s 21 Year Old';
     const storageKey='whisky-ledger/rating/v1/'+id+'/'+ratingName;
-    try{
-      const draft=JSON.parse(localStorage.getItem(storageKey));
-      if(draft && draft.base===inputScore && (draft.value===''||validScore(draft.value)))r[userColumn]=draft.value;
-    }catch{}
+    if(canRate){
+      try{
+        const draft=JSON.parse(localStorage.getItem(storageKey));
+        if(draft && draft.base===inputScore && (draft.value===''||validScore(draft.value)))r[userColumn]=draft.value;
+      }catch{}
+    }
     function number(v,key){
       if(!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v.trim())||!Number.isFinite(Number(v)))throw issue(key+'需要非负数值。');
       return Number(v);
@@ -241,7 +214,7 @@ function parseDB(text){
     const price=number(r['单价'],'单价'), quantity=number(r['数量'],'数量');
     const amount=number(r['金额'],'金额'), paid=number(r['实付金额'],'实付金额');
     const volumeTotal=r['购入总量(mL)'].trim()?number(r['购入总量(mL)'],'购入总量'):null;
-    return {r,id,index,brands,date,year,specs,price,quantity,amount,paid,volumeTotal,strength,community,storageKey,inputScore,kind:r['购买类型'],category:drinkCategory(r,brands),
+    return {r,id,index,brands,date,year,specs,price,quantity,amount,paid,volumeTotal,strength,community,storageKey,inputScore,kind:r['购买类型'],category,canRate,
       search:normalize([...searchable.map(k=>r[k]),...brands.map(b=>aliases[b]||'')].join(' '))};
   });
   indexBottlings(records);
@@ -548,6 +521,7 @@ const descendingFirst=new Set([scoreColumn,userColumn,abvColumn,'单价','实付
 const numericFields=new Map([['金额','amount'],['实付金额','paid'],['单价','price'],['数量','quantity'],['购入总量(mL)','volumeTotal'],
   [abvColumn,'strength'],[scoreColumn,'community'],['规格容量(mL)','specs']]);
 function orderValue(record,field,ascending){
+  if(field===userColumn&&!record.canRate)return null;
   if(numericFields.has(field)){
     const value=record[numericFields.get(field)];
     if(!Array.isArray(value))return value;
@@ -603,7 +577,7 @@ function run(){
     return terms.every(t=>x.search.includes(t))&&Object.entries(values).every(([key,bounds])=>{
       if(key==='spec')return true;
       if(key==='strength'||key==='community')return x[key].some(n=>inRange(n,bounds));
-      if(key==='personal')return x.r[userColumn]!==''&&inRange(Number(x.r[userColumn]),bounds);
+      if(key==='personal')return x.canRate&&x.r[userColumn]!==''&&inRange(Number(x.r[userColumn]),bounds);
       return inRange(x[key],bounds);
     });
   });
@@ -667,7 +641,8 @@ function detailsRow(x){
     dd.append(refs,document.createTextNode('　'+[x.r['Whiskybase匹配'],x.r['Whiskybase查阅日期']].filter(Boolean).join(' · ')));
     box.append(node('dt','Whiskybase'),dd);dl.append(box);
   }
-  dl.append(ratingEditor(x));td.append(dl);tr.append(td);return tr;
+  if(x.canRate)dl.append(ratingEditor(x));
+  td.append(dl);tr.append(td);return tr;
 }
 function appendPurchase(fragment,x,member=false){
     const tr=node('tr',undefined,member?'purchase-line':''),name=node('td'),button=node('button',x.r['中文酒名'],'detail-button');
@@ -706,13 +681,13 @@ function appendPurchase(fragment,x,member=false){
       const toggle=node('button',isOpen?'收起明细':x.items.length+' 笔明细','rate-link');
       toggle.type='button';toggle.setAttribute('aria-expanded',String(isOpen));toggle.onclick=button.onclick;
       meta.append(toggle);
-    }else meta.append(my);
+    }else if(x.canRate)meta.append(my);
     titleBlock.append(meta);
     const card=node('div',undefined,'wine-card');card.append(photoBtn,titleBlock);name.append(card);tr.append(name);
     const wb=node('td',undefined,'num mobile-score'), wbRefs=ratingLinks(x.r,'column');
     wb.append(wbRefs.hasChildNodes()?wbRefs:'—');
     const personal=node('td',undefined,'num mobile-score');
-    personal.append(x.r[userColumn]?node('b',x.r[userColumn]):'—');
+    personal.append(x.canRate&&x.r[userColumn]?node('b',x.r[userColumn]):'—');
     tr.append(wb,personal);
     const type=node('td',undefined,'desktop-cell');
     type.append(kindTag(x.kind));tr.append(type,node('td',x.brands.join(' / '),'dim desktop-cell'));
@@ -752,7 +727,7 @@ let rankingFile=null;
 $('rank-open').onclick=()=>{
   if(!rankingFile)return;
   const ticket=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
-  const ranking=window.open('ranking.html#'+ticket,'_blank');
+  const ranking=window.open(ledgerTheme.pageUrl('ranking.html#'+ticket),'_blank');
   if(!ranking){showNotice('请允许打开排序页，或直接打开 ranking.html 并选择账本 CSV。');return;}
   const file=rankingFile;
   const edits=state.records.filter(x=>x.r[userColumn]!==x.inputScore).map(x=>[x.id,x.r[userColumn]]);
@@ -760,7 +735,7 @@ $('rank-open').onclick=()=>{
     if(event.source!==ranking || event.data?.rankingTicket!==ticket || !event.ports[0])return;
     if(location.protocol!=='file:' && event.origin!==location.origin)return;
     event.ports[0].postMessage({...file,edits});
-    event.ports[0].close();cleanup();
+    ledgerTheme.connect(event.ports[0],true);cleanup();
   };
   const cleanup=()=>{window.removeEventListener('message',receive);clearTimeout(timer);};
   window.addEventListener('message',receive);
@@ -843,7 +818,9 @@ function filteredCsvName(prefix,suffix){
   return start+shortScope+'…'+end;
 }
 function scoreExportRecords(){
-  return $('score-export-wb-only').checked?state.matches.filter(x=>x.hasWbEntry):state.matches.slice();
+  const personal=scoreOptions.elements.order.value===userColumn;
+  const wbOnly=$('score-export-wb-only').checked;
+  return state.matches.filter(x=>(!personal||x.canRate)&&(!wbOnly||x.hasWbEntry));
 }
 function updateScoreExportCount(){
   const count=scoreExportRecords().length;
@@ -856,7 +833,7 @@ $('export-scores').onclick=()=>{
   updateScoreExportCount();
   $('score-export-dialog').showModal();
 };
-$('score-export-wb-only').onchange=updateScoreExportCount;
+scoreOptions.onchange=updateScoreExportCount;
 scoreOptions.onsubmit=event=>{
   if(event.submitter?.value!=='download')return;
   const records=scoreExportRecords();

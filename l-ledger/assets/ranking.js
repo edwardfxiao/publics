@@ -15,33 +15,72 @@
       header.push('个人评分');
       for(const row of rows.slice(1))row.push('');
     }
-    const scoreCol=column('个人评分'), pending=new Map(edits), seen=new Set(), ranked=[];
+    const scoreCol=column('个人评分'), pending=new Map(edits), seen=new Set(), ranked=[], unrated=[];
     for(let i=1;i<rows.length;i++){
       const row=rows[i], id=row[column('记录编号')], zh=row[column('中文酒名')], kind=row[column('购买类型')];
       if(row.length!==header.length)throw Error('第 '+(i+1)+' 行的列数与表头不符。');
       if(i===rows.length-1 && !id && zh==='合计' && !kind)continue;
       if(!id.trim() || seen.has(id))throw Error('第 '+(i+1)+' 行的记录编号为空或重复。');
       seen.add(id);
+      const record=Object.fromEntries(header.map((key,index)=>[key,row[index]]));
+      if(!isPersonalRatingCategory(drinkCategory(record)))continue;
       if(pending.has(id))row[scoreCol]=pending.get(id);
+      if(!['整瓶','余瓶','整瓶（余瓶）'].includes(kind.trim()))continue;
       const raw=row[scoreCol].trim();
-      if(kind!=='整瓶' || raw==='')continue;
-      if(!validScore(raw))throw Error(id+' 的个人评分须为 0 至 100，最多两位小数。');
-      ranked.push({row,zh,en:row[column('英文酒名')],cents:Math.round(Number(raw)*100)});
+      const entry={row,zh,en:row[column('英文酒名')],rowIndex:i};
+      if(!raw)unrated.push(entry);
+      else {
+        if(!validScore(raw))throw Error(id+' 的个人评分须为 0 至 100，最多两位小数。');
+        ranked.push(entry);
+      }
     }
-    ranked.sort((a,b)=>b.cents-a.cents);
+    const cents=entry=>Math.round(Number(entry.row[scoreCol])*100);
+    ranked.sort((a,b)=>cents(b)-cents(a));
     if(ranked.length>10001)throw Error('百分制保留两位小数，最多可排列 10001 条不同名次。');
-    return {rows,scoreCol,ranked,slots:ranked.map(x=>x.cents)};
+    return {rows,scoreCol,ranked,unrated,slots:ranked.map(cents)};
   }
 
   function openFile(text,name,edits) {
     const next=readLedger(text,edits);
     cancelDrag();
     model=next;
+    model.name=name;
     byId('rank-error').hidden=true;
-    byId('rank-source').textContent=name+' · '+(model.ranked.length?model.ranked.length+' 条已评分整瓶记录':'暂无已评分的整瓶记录');
-    byId('rank-panel').hidden=!model.ranked.length;
-    exportButton.disabled=!model.ranked.length;
+    byId('unrated-list').replaceChildren(...model.unrated.map(unratedRow));
+    updateCounts();
     render();
+  }
+  function updateCounts(){
+    byId('rank-source').textContent=model.name+' · '+model.ranked.length+' 条已评分 · '+model.unrated.length+' 条待评分';
+    byId('unrated-panel').hidden=!model.unrated.length;
+    byId('rank-panel').hidden=!model.ranked.length;
+    exportButton.disabled=!model.ranked.length&&!model.unrated.length;
+  }
+  function unratedRow(entry){
+    const row=byId('unrated-row').content.firstElementChild.cloneNode(true);
+    row.querySelector('strong').textContent=entry.zh;
+    row.querySelector('.rank-name span').textContent=entry.en;
+    const input=row.querySelector('input');
+    input.setAttribute('aria-label',entry.zh+'的个人评分');
+    input.oninput=()=>input.setCustomValidity('');
+    row.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      if(!validScore(input.value)){
+        input.setCustomValidity('请输入 0 至 100 的评分，最多两位小数。');input.reportValidity();return;
+      }
+      if(model.ranked.length>=10001){showError(Error('排名已达到 10001 条。'));return;}
+      const score=Math.round(input.valueAsNumber*100);
+      const next=model.slots.findIndex((s,i)=>s<score||(s===score&&model.ranked[i].rowIndex>entry.rowIndex));
+      const pos=next<0?model.ranked.length:next;
+      cancelDrag();
+      entry.row[model.scoreCol]=(score/100).toFixed(2);
+      model.unrated.splice(model.unrated.indexOf(entry),1);
+      model.ranked.splice(pos,0,entry);
+      model.slots.splice(pos,0,score);
+      row.remove();updateCounts();render(pos);
+      say(entry.zh+'已加入排名，第 '+(pos+1)+' 名。');
+    };
+    return row;
   }
   function showError(error){
     byId('rank-error').textContent=error.message;
@@ -171,7 +210,7 @@
   if(window.opener && /^[a-f0-9]{32}$/.test(ticket)){
     const channel=new MessageChannel();
     channel.port1.onmessage=event=>{
-      channel.port1.close();
+      ledgerTheme.connect(channel.port1);
       if(revision)return;
       try{openFile(event.data.text,event.data.name,event.data.edits);}
       catch(error){showError(error);}
