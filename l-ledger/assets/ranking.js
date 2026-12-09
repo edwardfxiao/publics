@@ -6,18 +6,18 @@
   const say=message=>{byId('rank-status').textContent=message;};
 
   function readLedger(text,edits=[]) {
-    const rows=parseCSV(text), header=rows[0]||[], column=key=>header.indexOf(key);
+    const rows=parseLedgerRows(text), header=rows[0]||[], column=key=>header.indexOf(key);
     if(new Set(header).size!==header.length)throw Error('表头中有重复列名。');
-    for(const key of ['记录编号','中文酒名','英文酒名','购买类型']){
-      if(column(key)<0)throw Error('账本缺少「'+key+'」列。');
+    for(const key of ['record_id','name','name_en','name_zh','purchase_type']){
+      if(column(key)<0)throw Error('账本缺少「'+ledgerColumnLabel(key)+'」列。');
     }
-    if(column('个人评分')<0){
-      header.push('个人评分');
+    if(column('personal_score')<0){
+      header.push('personal_score');
       for(const row of rows.slice(1))row.push('');
     }
-    const scoreCol=column('个人评分'), pending=new Map(edits), seen=new Set(), ranked=[], unrated=[];
+    const scoreCol=column('personal_score'), pending=new Map(edits), seen=new Set(), ranked=[], unrated=[];
     for(let i=1;i<rows.length;i++){
-      const row=rows[i], id=row[column('记录编号')], zh=row[column('中文酒名')], kind=row[column('购买类型')];
+      const row=rows[i], id=row[column('record_id')], zh=row[column('name_zh')], kind=row[column('purchase_type')];
       if(row.length!==header.length)throw Error('第 '+(i+1)+' 行的列数与表头不符。');
       if(i===rows.length-1 && !id && zh==='合计' && !kind)continue;
       if(!id.trim() || seen.has(id))throw Error('第 '+(i+1)+' 行的记录编号为空或重复。');
@@ -27,7 +27,7 @@
       if(pending.has(id))row[scoreCol]=pending.get(id);
       if(!['整瓶','余瓶','整瓶（余瓶）'].includes(kind.trim()))continue;
       const raw=row[scoreCol].trim();
-      const entry={row,zh,en:row[column('英文酒名')],rowIndex:i};
+      const entry={row,name:row[column('name')],name_zh:zh,name_en:row[column('name_en')],rowIndex:i};
       if(!raw)unrated.push(entry);
       else {
         if(!validScore(raw))throw Error(id+' 的个人评分须为 0 至 100，最多两位小数。');
@@ -58,10 +58,10 @@
   }
   function unratedRow(entry){
     const row=byId('unrated-row').content.firstElementChild.cloneNode(true);
-    row.querySelector('strong').textContent=entry.zh;
-    row.querySelector('.rank-name span').textContent=entry.en;
+    row.querySelector('strong').textContent=(entry.name_zh||entry.name);
+    row.querySelector('.rank-name span').textContent=entry.name_zh && entry.name_en!==entry.name_zh ? entry.name_en : '';
     const input=row.querySelector('input');
-    input.setAttribute('aria-label',entry.zh+'的个人评分');
+    input.setAttribute('aria-label',(entry.name_zh||entry.name)+'的个人评分');
     input.oninput=()=>input.setCustomValidity('');
     row.querySelector('form').onsubmit=event=>{
       event.preventDefault();
@@ -78,7 +78,7 @@
       model.ranked.splice(pos,0,entry);
       model.slots.splice(pos,0,score);
       row.remove();updateCounts();render(pos);
-      say(entry.zh+'已加入排名，第 '+(pos+1)+' 名。');
+      say((entry.name_zh||entry.name)+'已加入排名，第 '+(pos+1)+' 名。');
     };
     return row;
   }
@@ -91,10 +91,10 @@
     model.ranked.forEach((entry,index)=>{
       const row=byId('rank-row').content.firstElementChild.cloneNode(true);
       row.querySelector('.rank-number').textContent=String(index+1);
-      row.querySelector('strong').textContent=entry.zh;
-      row.querySelector('.rank-name span').textContent=entry.en;
+      row.querySelector('strong').textContent=(entry.name_zh||entry.name);
+      row.querySelector('.rank-name span').textContent=entry.name_zh && entry.name_en!==entry.name_zh ? entry.name_en : '';
       row.querySelector('.rank-score').textContent=(model.slots[index]/100).toFixed(2);
-      row.querySelector('button').setAttribute('aria-label','移动第 '+(index+1)+' 名，'+entry.zh);
+      row.querySelector('button').setAttribute('aria-label','移动第 '+(index+1)+' 名，'+(entry.name_zh||entry.name));
       content.append(row);
     });
     list.replaceChildren(content);
@@ -116,7 +116,7 @@
       if(Math.round(Number(item.row[scoreCol])*100)!==slots[i])item.row[scoreCol]=(slots[i]/100).toFixed(2);
     });
     render(keyboard?to:undefined);
-    say(entry.zh+'移至第 '+(to+1)+' 名，'+(slots[to]/100).toFixed(2)+' 分。');
+    say((entry.name_zh||entry.name)+'移至第 '+(to+1)+' 名，'+(slots[to]/100).toFixed(2)+' 分。');
   }
   list.addEventListener('keydown',event=>{
     if(event.key==='Escape' && drag){cancelDrag();return;}

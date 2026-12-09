@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const required = ['记录编号','中文酒名','英文酒名','品牌','涉及品牌','酒款 / 版本','购买类型','品类','数量','数量单位','金额','实付金额','规格容量(mL)','容量状态','购入总量(mL)','分享瓶订单','购买日期','备注'];
+const required = ['record_id','name','name_en','name_zh','brand','related_brands','edition','purchase_type','category','quantity','quantity_unit','amount_cny','paid_amount_cny','volume_ml','volume_status','purchased_volume_ml','sample_order','purchased_on','notes'];
 const aliases = {Ardbeg:'阿贝',Arran:'艾伦',Balvenie:'百富',Bowmore:'波摩',Bunnahabhain:'布纳哈本','Caol Ila':'卡尔里拉',Clynelish:'克里尼利基',Craigellachie:'克莱嘉赫','Dewar’s':'帝王',GlenAllachie:'格兰纳里奇','Johnnie Walker':'尊尼获加',Kilchoman:'齐侯门',Lagavulin:'乐加维林',Laphroaig:'拉弗格',Macallan:'麦卡伦',Mortlach:'慕赫',Tamdhu:'檀都',Plantation:'蔗园',Diplomático:'外交官','Ron Zacapa':'萨凯帕',Yamazaki:'山崎',Glenlivet:'格兰威特',Edradour:'埃德拉多尔',GlenDronach:'格兰多纳',Glenmorangie:'格兰杰',Dalmore:'大摩',Glenfarclas:'格兰花格',Aultmore:'欧摩',Benriach:'本利亚克',Aberlour:'亚伯乐',Glengoyne:'格兰哥尼',Springbank:'云顶','Wild Turkey':'威凤凰','Maker’s Mark':'美格','Michter’s':'酩帝斯','Buffalo Trace':'水牛足迹'};
 const display = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
 const bottleCount = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
@@ -11,7 +11,7 @@ const state={columns:[],records:[],matches:[],brands:new Set(),brandOptions:[],k
 const filterSelects=document.querySelectorAll('#filter-fields [data-choice]:not(#brand-choice)');
 const choices=new Map();
 let brandQuery='';
-const abvColumn='酒精度(%vol)', scoreColumn='Whiskybase评分', userColumn='个人评分';
+const abvColumn='abv_percent', scoreColumn='whiskybase_score', userColumn='personal_score';
 Object.assign(rangeNames,{strength:'酒精度',community:'Whiskybase 评分',personal:'个人评分'});
 // Photo lookup for older CSV files without a local image column.
 const savedImagePaths=new Map([
@@ -112,14 +112,14 @@ const savedImagePaths=new Map([
   ["The Yamazaki 12 Year Old", "assets/the-yamazaki-12-year-old-f6bea9973f.webp"],
   ["Wild Turkey Rare Breed", "assets/wild-turkey-rare-breed-fb6a0407e6.webp"]
 ]);
-const imageStatus=r=>r['瓶图状态']||'未配图';
+const imageStatus=r=>r.photo_status||'未配图';
 function links(s){return (s||'').split(' | ').map(v=>v.trim());}
 function webAddress(value){
   try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}
 }
 function productPhotos(r){
-  const names=links(r['瓶图酒款']);
-  return links(r['瓶图文件']).map((url,i)=>({url,name:names[i]||r['中文酒名']}))
+  const names=links(r.photo_names);
+  return links(r.photo_files).map((url,i)=>({url,name:names[i]||r.name_zh||r.name}))
     .filter(p=>/^assets\/[\w.-]+\.(?:webp|jpe?g|png)$/i.test(p.url));
 }
 function bottleImage(p){
@@ -129,7 +129,7 @@ function bottleImage(p){
   return img;
 }
 function openPhotos(r){
-  $('photo-title').textContent=r['中文酒名'];$('photo-note').textContent=r['瓶图说明']?(imageStatus(r)+' · '+r['瓶图说明']):'此记录尚未配图。';
+  $('photo-title').textContent=r.name_zh||r.name;$('photo-note').textContent=r.photo_notes?(imageStatus(r)+' · '+r.photo_notes):'此记录尚未配图。';
   const gallery=$('photo-gallery');gallery.replaceChildren();
   for(const p of productPhotos(r)){
     const figure=node('figure'),caption=node('figcaption',p.name);
@@ -159,18 +159,18 @@ function badge(label, colorClass) {
   return el;
 }
 function remnantPurchase(r, listedPrice){
-  const kind=r['购买类型'].trim(), note=r['备注'];
+  const kind=r.purchase_type.trim(), note=r.notes;
   const isRemnant=kind==='余瓶'||kind==='整瓶（余瓶）'||kind==='余瓶购入'||
     (kind==='整瓶'&&/余瓶购入|购入余瓶|购入(?:瓶中)?剩余|购入时剩余/.test(note));
   if(!isRemnant)return null;
 
   // This older purchase stores the confirmed whole-bottle price in 单价.
-  const known2021=r['记录编号']==='W0029'&&r['英文酒名']==='Lagavulin 12 Year Old Special Releases 2021';
-  const caolIla700=r['桶号']==='302374'&&/\/whiskies\/whisky\/243632(?:\/|$)/.test(r['Whiskybase链接']);
+  const known2021=r.record_id==='W0029'&&r.name_en==='Lagavulin 12 Year Old Special Releases 2021';
+  const caolIla700=r.cask_number==='302374'&&/\/whiskies\/whisky\/243632(?:\/|$)/.test(r.whiskybase_url);
   const sizeInNote=note.match(/(?:原瓶(?:容量)?|原规格)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:ml\b|毫升)/i);
   const priceInNote=note.match(/(?:原瓶价|原价)\s*[:：]?\s*[¥￥]?\s*(\d[\d,]*(?:\.\d+)?)/);
-  const size=r['原规格(mL)']?.trim()||sizeInNote?.[1];
-  const price=r['原价']?.trim()||priceInNote?.[1].replaceAll(',','');
+  const size=r.original_volume_ml?.trim()||sizeInNote?.[1];
+  const price=r.original_price_cny?.trim()||priceInNote?.[1].replaceAll(',','');
   return {
     originalSize:size&&Number.isFinite(Number(size))?Number(size):(known2021||caolIla700)?700:null,
     originalPrice:price&&Number.isFinite(Number(price))?Number(price):known2021?listedPrice:null
@@ -180,40 +180,40 @@ function averageUnitPrice(total,units){
   return units>0?Math.round(Math.round(total*100)/units)/100:null;
 }
 function parseDB(text){
-  const [columns,...table]=parseCSV(text);
+  const [columns,...table]=parseLedgerRows(text);
   if(!columns)throw Error('文件为空。');
   if(new Set(columns).size!==columns.length) throw Error('表头含有重复列名。');
   const missing=required.filter(k=>!columns.includes(k));
-  if(missing.length)throw Error('请选择数据库格式的 CSV，缺少列：'+missing.join('、')+'。');
+  if(missing.length)throw Error('请选择数据库格式的 CSV，缺少列：'+missing.map(ledgerColumnLabel).join('、')+'。');
   // Detailed exports end with a report footer. Only purchases enter the database.
   const last=table.at(-1);
   if(last?.length===columns.length && columns.every((column,i)=>{
-    if(column==='中文酒名')return last[i]==='合计';
-    if(column==='金额'||column==='实付金额')return /^\d+(?:\.\d+)?$/.test(last[i]);
+    if(column==='name'||column==='name_zh')return last[i]==='合计';
+    if(column==='amount_cny'||column==='paid_amount_cny')return /^\d+(?:\.\d+)?$/.test(last[i]);
     return last[i]==='';
   }))table.pop();
   const ids=new Set();
-  const modernColumns=columns.filter(k=>!['瓶图来源','瓶图网址','参考条目'].includes(k));
-  for(const k of [abvColumn,'酒精度依据',scoreColumn,'Whiskybase链接','Whiskybase匹配','Whiskybase查阅日期',userColumn,'瓶图文件']){
+  const modernColumns=columns.filter(k=>!['photo_source','photo_url','reference_entry'].includes(k));
+  for(const k of [abvColumn,'abv_source',scoreColumn,'whiskybase_url','whiskybase_match','whiskybase_checked_on',userColumn,'photo_files']){
     if(!modernColumns.includes(k))modernColumns.push(k);
   }
-  const searchable=modernColumns.filter(k=>!['瓶图文件','Whiskybase链接',userColumn].includes(k));
+  const searchable=modernColumns.filter(k=>!['photo_files','whiskybase_url',userColumn].includes(k));
   const records=table.map((values,index)=>{
     const issue=s=>new Error('第 '+(index+2)+' 行：'+s);
     if(values.length!==columns.length)throw issue('列数与表头不一致。');
     const r=Object.fromEntries(columns.map((k,i)=>[k,values[i]]));
-    const id=r['记录编号'];
+    const id=r.record_id;
     if(!id.trim()||ids.has(id))throw issue('记录编号为空或重复。');
     ids.add(id);
-    if(!columns.includes('瓶图文件'))r['瓶图文件']=savedImagePaths.get(r['英文酒名'])||'';
-    if(!columns.includes('Whiskybase链接'))r['Whiskybase链接']=r['参考条目']||'';
+    if(!columns.includes('photo_files'))r.photo_files=savedImagePaths.get(r.name_en)||'';
+    if(!columns.includes('whiskybase_url'))r.whiskybase_url=r.reference_entry||'';
     for(const k of modernColumns)r[k]??='';
     const strength=percentageList(r[abvColumn],issue),community=percentageList(r[scoreColumn],issue);
     const category=drinkCategory(r), canRate=isPersonalRatingCategory(category);
     const inputScore=r[userColumn].trim();
     if(canRate&&inputScore&&!validScore(inputScore))throw issue('个人评分须在 0 至 100 之间，最多两位小数。');
     // Keep existing personal ratings accessible when a bottling name is corrected.
-    let ratingName=r['英文酒名'];
+    let ratingName=r.name_en;
     if(id==='W0022'&&ratingName==='The GlenAllachie 10 Year Old Cask Strength Batch 10') ratingName='The GlenAllachie 10 Year Old Cask Strength';
     if(id==='W0026'&&ratingName==='Kilchoman Loch Gorm 2023 Edition') ratingName='Kilchoman Loch Gorm';
     if(id==='W0124'&&ratingName==='The Glenlivet 12 Year Old Double Oak') ratingName='The Glenlivet 12 Year Old Sherry Cask';
@@ -229,29 +229,29 @@ function parseDB(text){
       if(!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v.trim())||!Number.isFinite(Number(v)))throw issue(key+'需要非负数值。');
       return Number(v);
     }
-    const specs=r['规格容量(mL)'].trim()?r['规格容量(mL)'].split('|').map(v=>number(v,'规格容量')):[];
-    const brands=r['涉及品牌'].split('|').map(v=>v.trim()).filter(Boolean);
-    const date=r['购买日期'].trim();
+    const specs=r.volume_ml.trim()?r.volume_ml.split('|').map(v=>number(v,'规格容量')):[];
+    const brands=r.related_brands.split('|').map(v=>v.trim()).filter(Boolean);
+    const date=r.purchased_on.trim();
     const year=/^\d{4}-\d{2}-\d{2}$/.test(date)?date.slice(0,4):date?'年份未记':'日期未记';
     function optionalPrice(field){
       const value=r[field]?.trim();
-      return !value||['未知','未记','—'].includes(value)?null:number(value,field);
+      return !value||['未知','未记','—'].includes(value)?null:number(value,ledgerColumnLabel(field));
     }
-    const purchasedUnits=number(r['数量'],'数量');
-    const amount=number(r['金额'],'金额'), paid=number(r['实付金额'],'实付金额');
-    const listedPrice=optionalPrice('账面单价')??optionalPrice('单价'), recordedPaidUnit=optionalPrice('实付单价');
+    const purchasedUnits=number(r.quantity,'数量');
+    const amount=number(r.amount_cny,'金额'), paid=number(r.paid_amount_cny,'实付金额');
+    const listedPrice=optionalPrice('book_unit_price_cny')??optionalPrice('unit_price_cny'), recordedPaidUnit=optionalPrice('paid_unit_price_cny');
     // A remnant is one purchased item even when its volume is a fraction of a bottle.
     const bookUnit=listedPrice??averageUnitPrice(amount,purchasedUnits);
     const paidUnit=recordedPaidUnit??averageUnitPrice(paid,purchasedUnits);
     const remnant=remnantPurchase(r,listedPrice);
-    const volumeTotal=r['购入总量(mL)'].trim()?number(r['购入总量(mL)'],'购入总量'):null;
+    const volumeTotal=r.purchased_volume_ml.trim()?number(r.purchased_volume_ml,'购入总量'):null;
     let quantity=purchasedUnits;
     if(remnant){
       const remaining=volumeTotal??(specs.length===1?specs[0]*purchasedUnits:null);
-      quantity=remaining!==null&&remnant.originalSize>0&&r['容量状态']!=='部分已知'?remaining/remnant.originalSize:null;
+      quantity=remaining!==null&&remnant.originalSize>0&&r.volume_status!=='部分已知'?remaining/remnant.originalSize:null;
     }
     return {r,id,index,brands,date,year,specs,bookUnit,paidUnit,bookAverage:listedPrice===null&&purchasedUnits>1,paidAverage:recordedPaidUnit===null&&purchasedUnits>1,
-      quantity,amount,paid,remnant,volumeTotal,strength,community,storageKey,inputScore,kind:r['购买类型'],category,canRate,
+      quantity,amount,paid,remnant,volumeTotal,strength,community,storageKey,inputScore,kind:r.purchase_type,category,canRate,
       search:normalize([...searchable.map(k=>r[k]),...brands.map(b=>aliases[b]||'')].join(' '))};
   });
   indexBottlings(records);
@@ -260,11 +260,11 @@ function parseDB(text){
 function indexBottlings(records){
   const idsByName=new Map();
   for(const record of records){
-    const r=record.r,match=r['Whiskybase匹配']||'';
-    const name=normalize(r['英文酒名']||r['中文酒名']).trim().replace(/\s+/g,' ');
-    const cask=normalize(r['桶号']||'').replace(/\s+/g,'');
+    const r=record.r,match=r.whiskybase_match||'';
+    const name=normalize(r.name).trim().replace(/\s+/g,' ');
+    const cask=normalize(r.cask_number||'').replace(/\s+/g,'');
     record.bottlingName=JSON.stringify([name,cask]);
-    const ids=links(r['Whiskybase链接']).map(url=>{
+    const ids=links(r.whiskybase_url).map(url=>{
       const safe=webAddress(url);
       if(!safe)return '';
       const u=new URL(safe);
@@ -291,8 +291,8 @@ function percentageList(s,issue){
   return s.split('|').map(t=>{const s=t.trim();if(!validScore(s))throw issue('度数或评分超出 0 至 100 的范围。');return Number(s);});
 }
 function ratingLinks(r,layout='detail'){
-  const box=node('span',undefined,'wb-links'), urls=links(r['Whiskybase链接']),scores=links(r[scoreColumn]),names=links(r['瓶图酒款']);
-  const column=layout==='column', match=r['Whiskybase匹配']||'';
+  const box=node('span',undefined,'wb-links'), urls=links(r.whiskybase_url),scores=links(r[scoreColumn]),names=links(r.photo_names);
+  const column=layout==='column', match=r.whiskybase_match||'';
   const qualifier=match.includes('待核对')?'待核对':match.includes('参考')?'参考':'';
   const count=column?Math.max(urls.length,scores.length):urls.length;
   for(let i=0;i<count;i++){
@@ -308,7 +308,7 @@ function ratingLinks(r,layout='detail'){
     if(layout!=='detail'){
       if(column)a.replaceChildren(scores[i]?node('b',score):score);
       else a.textContent=compactLabel;
-      a.setAttribute('aria-label',(label||r['中文酒名']+' · ')+compactLabel);
+      a.setAttribute('aria-label',(label||(r.name_zh||r.name)+' · ')+compactLabel);
     }
     a.href=safe;a.target='_blank';a.rel='noopener noreferrer';
     if(!column&&box.hasChildNodes())box.append(document.createTextNode(' · '));
@@ -396,17 +396,17 @@ const remnantFilter='余瓶购入';
 function purchaseFilterKind(record){return record.remnant?'整瓶':record.kind;}
 function buildOptions(){
   const rs=state.records;
-  const first=[scoreColumn,userColumn,abvColumn,'账面单价','实付单价','实付金额'];
-  const fields=[...new Set([...first,...state.columns])].filter(field=>field!=='单价');
+  const first=[scoreColumn,userColumn,abvColumn,'book_unit_price_cny','paid_unit_price_cny','paid_amount_cny'];
+  const fields=[...new Set([...first,...state.columns])].filter(field=>field!=='unit_price_cny');
   const fieldLabels={[scoreColumn]:'WB 评分（Whiskybase）',[abvColumn]:'酒精度（% vol）'};
-  selectOptions('sort','按账本顺序',fields.map(field=>[field,fieldLabels[field]||field]));
+  selectOptions('sort','按账本顺序',fields.map(field=>[field,Object.hasOwn(fieldLabels,field) ? fieldLabels[field] : ledgerColumnLabel(field)]));
   state.brandOptions=unique(rs.flatMap(x=>x.brands));
   selectOptions('volume','全部规格',unique(rs.flatMap(x=>x.specs).map(String)).map(v=>[v,v+' mL']));
-  selectOptions('order','全部订单',unique(rs.map(x=>x.r['分享瓶订单'])));
+  selectOptions('order','全部订单',unique(rs.map(x=>x.r.sample_order)));
   const otherCategories=unique(rs.map(x=>x.category)).filter(category=>!categoryLabels.has(category));
   selectOptions('category','全部类型',[...categoryLabels,...otherCategories]);
   selectOptions('year','全部年份',unique(rs.map(x=>x.year)));
-  selectOptions('capacity-status','全部状态',unique(rs.map(x=>x.r['容量状态'])));
+  selectOptions('capacity-status','全部状态',unique(rs.map(x=>x.r.volume_status)));
   selectOptions('photo-status','全部瓶图状态',unique(rs.map(x=>imageStatus(x.r))));
   const tab=$('kind-options');tab.replaceChildren();
   const kinds=unique(rs.map(purchaseFilterKind));
@@ -546,14 +546,14 @@ backToTop.onclick=()=>{
   window.scrollTo(0,0);
 };
 const combinedBottles=new Set(['El Dorado 12 Year Old Rum','El Dorado 15 Year Old Rum','El Dorado 21 Year Old Rum','Dewar’s 21 Year Old','Dewar’s Double Double 21 Year Old'].map(normalize));
-const groupTotals=new Set(['账面单价','实付单价','数量','实付金额','金额','购入总量(mL)']);
+const groupTotals=new Set(['book_unit_price_cny','paid_unit_price_cny','quantity','paid_amount_cny','amount_cny','purchased_volume_ml']);
 function groupPurchases(records,sortField){
   const groups=new Map(), rows=[];
   for(const x of records){
-    if(x.kind!=='整瓶'||x.remnant||!combinedBottles.has(normalize(x.r['英文酒名']))||x.quantity<=0){rows.push(x);continue;}
+    if(x.kind!=='整瓶'||x.remnant||!combinedBottles.has(normalize(x.r.name_en))||x.quantity<=0){rows.push(x);continue;}
     // Keep differing notes, ratings or other record-level values individually sortable.
     const sortDetail=sortField&&!groupTotals.has(sortField)?x.r[sortField]:'';
-    const key=JSON.stringify([normalize(x.r['英文酒名']),x.r['品牌'],x.r['酒款 / 版本'],x.r['规格容量(mL)'],x.r[abvColumn],x.r['数量单位'],sortDetail]);
+    const key=JSON.stringify([normalize(x.r.name_en),x.r.brand,x.r.edition,x.r.volume_ml,x.r[abvColumn],x.r.quantity_unit,sortDetail]);
     if(!groups.has(key)){const members=[];groups.set(key,members);rows.push(members);}
     groups.get(key).push(x);
   }
@@ -570,9 +570,9 @@ function groupPurchases(records,sortField){
       volumeTotal:group.every(x=>x.volumeTotal!==null)?group.reduce((sum,x)=>sum+x.volumeTotal,0):null};
   });
 }
-const descendingFirst=new Set([scoreColumn,userColumn,abvColumn,'账面单价','实付单价','实付金额','金额','数量','购买日期','Whiskybase查阅日期']);
-const numericFields=new Map([['金额','amount'],['实付金额','paid'],['账面单价','bookUnit'],['实付单价','paidUnit'],['数量','quantity'],['购入总量(mL)','volumeTotal'],
-  [abvColumn,'strength'],[scoreColumn,'community'],['规格容量(mL)','specs']]);
+const descendingFirst=new Set([scoreColumn,userColumn,abvColumn,'book_unit_price_cny','paid_unit_price_cny','paid_amount_cny','amount_cny','quantity','purchased_on','whiskybase_checked_on']);
+const numericFields=new Map([['amount_cny','amount'],['paid_amount_cny','paid'],['book_unit_price_cny','bookUnit'],['paid_unit_price_cny','paidUnit'],['quantity','quantity'],['purchased_volume_ml','volumeTotal'],
+  [abvColumn,'strength'],[scoreColumn,'community'],['volume_ml','specs']]);
 function orderValue(record,field,ascending){
   if(field===userColumn&&!record.canRate)return null;
   if(numericFields.has(field)){
@@ -581,7 +581,7 @@ function orderValue(record,field,ascending){
     if(!value.length)return null;
     return ascending?Math.min(...value):Math.max(...value);
   }
-  const raw=record.r[field].trim();
+  const raw=(field==='name_zh' ? record.r.name_zh || record.r.name : record.r[field]).trim();
   if(raw==='')return null;
   return field===userColumn?Number(raw):raw;
 }
@@ -589,7 +589,7 @@ function recordOrder(field,ascending){
   return (a,b)=>{
     const left=orderValue(a,field,ascending),right=orderValue(b,field,ascending);
     if(left===null||right===null)return Number(left===null)-Number(right===null)||a.index-b.index;
-    if(field==='购买日期'){
+    if(field==='purchased_on'){
       const hasYear=v=>/^\d{4}-/.test(v);
       if(hasYear(left)!==hasYear(right))return hasYear(left)?-1:1;
     }
@@ -616,8 +616,8 @@ const sortButtons=document.querySelectorAll('th button[data-sort-field]');
 for(const button of sortButtons)button.onclick=()=>chooseSort(button.dataset.sortField,true);
 const mobilePriceSort=$('mobile-price-sort');
 const mobilePriceCycle=[
-  ['账面单价','desc'],['账面单价','asc'],
-  ['实付单价','desc'],['实付单价','asc'],
+  ['book_unit_price_cny','desc'],['book_unit_price_cny','asc'],
+  ['paid_unit_price_cny','desc'],['paid_unit_price_cny','asc'],
   ['','asc']
 ];
 function run(){
@@ -632,7 +632,7 @@ function run(){
     if(!categoryMatches(cat,x.category))return false;
     const matchesKind=!state.kinds.size || state.kinds.has(purchaseFilterKind(x)) || (state.kinds.has(remnantFilter)&&Boolean(x.remnant));
     if(matchesKind===excludeKinds)return false;
-    if((order&&x.r['分享瓶订单']!==order)||(year&&x.year!==year)||(status&&x.r['容量状态']!==status))return false;
+    if((order&&x.r.sample_order!==order)||(year&&x.year!==year)||(status&&x.r.volume_status!==status))return false;
     if(state.brands.size&&!x.brands.some(b=>state.brands.has(b)))return false;
     if((vol||values.spec)&&!x.specs.some(n=>(!vol||n===Number(vol))&&(!values.spec||inRange(n,values.spec))))return false;
     return terms.every(t=>x.search.includes(t))&&Object.entries(values).every(([key,bounds])=>{
@@ -650,17 +650,17 @@ function run(){
   const nextAction=nextDirection==='asc'?'切换为升序':nextDirection==='desc'?'切换为降序':'恢复账本顺序';
   $('sort-direction').title=field?nextAction:'选择排序字段';
   for(const th of resultTable.tHead.querySelectorAll('[aria-sort]'))th.removeAttribute('aria-sort');
-  const activeUnit=field==='账面单价'||field==='实付单价';
-  mobilePriceSort.querySelector('span').textContent=activeUnit?field:'单价';
-  mobilePriceSort.dataset.sortField=activeUnit?field:'账面单价';
-  resultTable.dataset.unitSort=field==='账面单价'?'book':field==='实付单价'?'paid':'';
+  const activeUnit=field==='book_unit_price_cny'||field==='paid_unit_price_cny';
+  mobilePriceSort.querySelector('span').textContent=activeUnit?ledgerColumnLabel(field):'单价';
+  mobilePriceSort.dataset.sortField=activeUnit?field:'book_unit_price_cny';
+  resultTable.dataset.unitSort=field==='book_unit_price_cny'?'book':field==='paid_unit_price_cny'?'paid':'';
   for(const button of sortButtons){
     if(button.dataset.sortField===field){
       const direction=ascending?'ascending':'descending';
       button.closest('th').setAttribute('aria-sort',direction);
       button.dataset.direction=direction;
       button.title=nextAction;
-      button.setAttribute('aria-label',field+'，当前'+(ascending?'升序':'降序')+'，点击'+nextAction);
+      button.setAttribute('aria-label',ledgerColumnLabel(field)+'，当前'+(ascending?'升序':'降序')+'，点击'+nextAction);
     }else{
       delete button.dataset.direction;
       button.removeAttribute('title');
@@ -671,7 +671,7 @@ function run(){
   const [nextField,nextPriceDirection]=mobilePriceCycle[(step+1)%mobilePriceCycle.length];
   mobilePriceSort.onclick=()=>applySort(nextField,nextPriceDirection);
   mobilePriceSort.title=nextField?'按'+nextField+(nextPriceDirection==='desc'?'降序':'升序')+'排列':'恢复账本顺序';
-  mobilePriceSort.setAttribute('aria-label',(activeUnit?field+'，当前'+(ascending?'升序':'降序')+'。':'')+mobilePriceSort.title);
+  mobilePriceSort.setAttribute('aria-label',(activeUnit?ledgerColumnLabel(field)+'，当前'+(ascending?'升序':'降序')+'。':'')+mobilePriceSort.title);
   state.displayRows=groupPurchases(filtered,field);
   if(field){
     const compare=recordOrder(field,ascending);
@@ -700,7 +700,7 @@ function run(){
   $('export-all').disabled=!state.records.length; renderPage();
 }
 function formatQuantity(x){
-  if(!x.remnant)return display.format(x.quantity)+' '+x.r['数量单位'];
+  if(!x.remnant)return display.format(x.quantity)+' '+x.r.quantity_unit;
   if(x.quantity===null)return '—';
   if(x.quantity>0&&x.quantity<0.005)return '<0.01 瓶';
   return bottleCount.format(x.quantity)+' 瓶';
@@ -717,17 +717,17 @@ function unitPriceLabel(value,average,mobileAverage=average){
 function detailsRow(x){
   const tr=node('tr',undefined,'expanded'),td=node('td');tr.id='record-details-'+x.id;td.colSpan=resultTable.tHead.rows[0].cells.length;const dl=node('dl',undefined,'facts');
   const date=x.year==='年份未记'?x.date+'（年份未记）':x.date;
-  for(const [label,v,wide] of [['记录编号',x.id],['酒款 / 版本',x.r['酒款 / 版本']],['桶号',x.r['桶号']],['瓶号',x.r['瓶号']],['品类',x.r['品类']],['分享瓶订单',x.r['分享瓶订单']],['购买日期',date],['购入总量',x.volumeTotal===null?'未记全':display.format(x.volumeTotal)+' mL'],['备注',x.r['备注'],true]]){
+  for(const [label,v,wide] of [['记录编号',x.id],['酒款 / 版本',x.r.edition],['桶号',x.r.cask_number],['瓶号',x.r.bottle_number],['品类',x.r.category],['分享瓶订单',x.r.sample_order],['购买日期',date],['购入总量',x.volumeTotal===null?'未记全':display.format(x.volumeTotal)+' mL'],['备注',x.r.notes,true]]){
     if(!v)continue;const box=node('div',undefined,wide?'wide':'');box.append(node('dt',label),node('dd',v));dl.append(box);
   }
   for(const [label,value] of [['类型',x.kind],['品牌',x.brands.join(' / ')],['数量',formatQuantity(x)],['账面单价（元）',unitPriceLabel(x.bookUnit,x.bookAverage)],['实付单价（元）',unitPriceLabel(x.paidUnit,x.paidAverage)],['账面金额（元）',currency.format(x.amount)]]){
     const box=node('div',undefined,'phone-fact'),dd=node('dd');dd.append(value);box.append(node('dt',label),dd);dl.append(box);
   }
-  if(x.strength.length){const box=node('div');box.append(node('dt','酒精度'),node('dd',x.strength.map(n=>n+'%').join(' / ')+' · '+(x.r['酒精度依据']||'ABV')));dl.append(box);}
+  if(x.strength.length){const box=node('div');box.append(node('dt','酒精度'),node('dd',x.strength.map(n=>n+'%').join(' / ')+' · '+(x.r.abv_source||'ABV')));dl.append(box);}
   const refs=ratingLinks(x.r);
   if(refs.childNodes.length){
     const box=node('div',undefined,'wide'),dd=node('dd');
-    dd.append(refs,document.createTextNode('　'+[x.r['Whiskybase匹配'],x.r['Whiskybase查阅日期']].filter(Boolean).join(' · ')));
+    dd.append(refs,document.createTextNode('　'+[x.r.whiskybase_match,x.r.whiskybase_checked_on].filter(Boolean).join(' · ')));
     box.append(node('dt','Whiskybase'),dd);dl.append(box);
   }
   if(x.canRate)dl.append(ratingEditor(x));
@@ -739,7 +739,7 @@ function originalBottleValue(label,value){
   return block;
 }
 function appendPurchase(fragment,x,member=false){
-    const tr=node('tr',undefined,member?'purchase-line':''),name=node('td'),button=node('button',x.r['中文酒名'],'detail-button');
+    const tr=node('tr',undefined,member?'purchase-line':''),name=node('td'),button=node('button',x.r.name_zh||x.r.name,'detail-button');
     const isOpen=x.items?state.openGroup===x.id:state.expanded===x.id;
     button.setAttribute('aria-expanded',String(isOpen));button.dataset.id=x.id;
     button.onclick=()=>{
@@ -749,10 +749,11 @@ function appendPurchase(fragment,x,member=false){
     };
     const photoBtn=node('button',undefined,'photo-thumb');photoBtn.type='button';
     const ps=productPhotos(x.r);
-    photoBtn.setAttribute('aria-label',x.r['中文酒名']+' · '+imageStatus(x.r));
+    photoBtn.setAttribute('aria-label',(x.r.name_zh||x.r.name)+' · '+imageStatus(x.r));
     if(ps.length)photoBtn.append(bottleImage(ps[0]));else{photoBtn.classList.add('photo-pending');photoBtn.textContent=imageStatus(x.r);}
     photoBtn.onclick=()=>openPhotos(x.r);
-    const titleBlock=node('div');titleBlock.append(button,node('span',x.r['英文酒名'],'english'));
+    const titleBlock=node('div');titleBlock.append(button);
+    if(x.r.name_en && x.r.name_en!==button.textContent)titleBlock.append(node('span',x.r.name_en,'english'));
     const meta=node('div',undefined,'rating-meta');
     if(x.strength.length)meta.append(node('span',x.strength.map(n=>n+'%').join(' / ')));
     const refs=ratingLinks(x.r,'inline');
@@ -763,7 +764,7 @@ function appendPurchase(fragment,x,member=false){
     my.type='button';my.dataset.rateId=x.id;
     my.setAttribute('aria-expanded',String(open));
     if(open){my.textContent='收起评分';my.setAttribute('aria-controls','record-details-'+x.id);}
-    my.setAttribute('aria-label',x.r['中文酒名']+(open?' · 收起个人评分':' · 编辑个人评分'));
+    my.setAttribute('aria-label',(x.r.name_zh||x.r.name)+(open?' · 收起个人评分':' · 编辑个人评分'));
     my.onclick=()=>{
       state.expanded=open?null:x.id;
       renderPage();
@@ -790,7 +791,7 @@ function appendPurchase(fragment,x,member=false){
     tr.append(wb,personal);
     const type=node('td',undefined,'desktop-cell');
     type.append(kindTag(x.kind));tr.append(type,node('td',x.brands.join(' / '),'dim desktop-cell'));
-    const specs=x.specs.map(v=>display.format(v)+' mL').join(' / ')+(x.r['容量状态']==='部分已知'?' + 未知':'');
+    const specs=x.specs.map(v=>display.format(v)+' mL').join(' / ')+(x.r.volume_status==='部分已知'?' + 未知':'');
     const volume=node('td',specs||'未知','num desktop-cell');
     const bookCell=node('td',undefined,'num desktop-cell book-unit');
     const bookPrice=unitPriceLabel(x.bookUnit,x.bookAverage);
@@ -819,7 +820,7 @@ function appendPurchase(fragment,x,member=false){
       mobileSize.append(node('span','入手余量','volume-caption'));
     }
     if(splitPrices)paidCell.append(mobileBook);
-    const mobileAverage=splitPrices||$('sort').value==='实付单价'?x.paidAverage:x.bookAverage;
+    const mobileAverage=splitPrices||$('sort').value==='paid_unit_price_cny'?x.paidAverage:x.bookAverage;
     paidCell.append(unitPriceLabel(x.paidUnit,x.paidAverage,mobileAverage));
     if(splitPrices)paidCell.append(node('small','实付单价','mobile-size'));
     mobileSize.append(specs||'未知');
@@ -897,23 +898,23 @@ $('file').onchange=async event=>{
     }
   }
 };
-const summaryColumns=['中文酒名','英文酒名','品牌','酒款 / 版本','单价','数量','小计','备注',abvColumn,'酒精度依据',scoreColumn,'Whiskybase链接','Whiskybase匹配','Whiskybase查阅日期',userColumn];
+const summaryColumns=['name','name_en','name_zh','brand','edition','unit_price_cny','quantity','subtotal_cny','notes',abvColumn,'abv_source',scoreColumn,'whiskybase_url','whiskybase_match','whiskybase_checked_on',userColumn];
 function sumMoney(records,key){
   return records.reduce((cents,row)=>cents+Math.round(row[key]*100),0)/100;
 }
 function detailedReport(records){
   const columns=state.columns;
-  const totals=new Map([['中文酒名','合计'],['金额',sumMoney(records,'amount').toFixed(2)],['实付金额',sumMoney(records,'paid').toFixed(2)]]);
+  const totals=new Map([['name','合计'],['name_zh','合计'],['amount_cny',sumMoney(records,'amount').toFixed(2)],['paid_amount_cny',sumMoney(records,'paid').toFixed(2)]]);
   return [columns,...records.map(x=>columns.map(c=>x.r[c])),columns.map(c=>totals.get(c)??'')];
 }
 function subtotalReport(records){
   const orderSizes=new Map(), orders=new Map(), rows=[];
-  const orderOf=x=>x.kind==='分享瓶' ? x.r['分享瓶订单'].trim() : '';
+  const orderOf=x=>x.kind==='分享瓶' ? x.r.sample_order.trim() : '';
   for(const x of state.records){
     const order=orderOf(x);
     if(order)orderSizes.set(order,(orderSizes.get(order)||0)+1);
   }
-  const itemRow=x=>({...x.r,'小计':x.r['实付金额']});
+  const itemRow=x=>({...x.r,subtotal_cny:x.r.paid_amount_cny});
   for(const x of records){
     const order=orderOf(x);
     if(!order){rows.push(itemRow(x));continue;}
@@ -925,9 +926,9 @@ function subtotalReport(records){
     if(count===1){rows.push(itemRow(items[0]));continue;}
     const dates=unique(items.map(x=>x.year==='年份未记'?x.date+'（年份未记）':x.date));
     const note=items.length===count ? count+' 项明细。' : '筛选命中 '+items.length+' 项（全单 '+count+' 项）。';
-    rows.push({'中文酒名':order,'酒款 / 版本':'订单小计','小计':sumMoney(items,'paid').toFixed(2),'备注':[...dates,note].join('，')});
+    rows.push({name:order,name_zh:order,edition:'订单小计',subtotal_cny:sumMoney(items,'paid').toFixed(2),notes:[...dates,note].join('，')});
   }
-  rows.push({'中文酒名':'合计','小计':sumMoney(records,'paid').toFixed(2)});
+  rows.push({name:'合计',name_zh:'合计',subtotal_cny:sumMoney(records,'paid').toFixed(2)});
   return [summaryColumns,...rows.map(row=>summaryColumns.map(column=>row[column]||''))];
 }
 const scoreOptions=$('score-export-options');
@@ -968,7 +969,7 @@ scoreOptions.onsubmit=event=>{
   const records=scoreExportRecords();
   if(!records.length)return;
   const order=scoreOptions.elements.order.value;
-  const columns=['中文酒名','英文酒名',order];
+  const columns=['name','name_en','name_zh',order];
   records.sort(recordOrder(order,false));
   const rows=records.map(x=>columns.map(column=>x.r[column]));
   const wbFilter=$('score-export-wb-only').checked?'仅有WB条目-':'';

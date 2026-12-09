@@ -22,20 +22,20 @@ const bourbonBottlings = new Set([
   'Buffalo Trace Bourbon', 'Maker’s Mark 46', 'Michter’s Bourbon', 'Wild Turkey Rare Breed'
 ].map(normalize));
 function drinkCategory(record) {
-  const raw = (record['品类'] || '').trim();
+  const raw = (record.category || '').trim();
   const key = normalize(raw);
   if (/\bscotch whisky$/.test(key)) return 'scotch';
   if (/\bbourbon(?: whiske?y)?$/.test(key)) return 'bourbon';
   const category = categoryAliases.get(key) || (categoryLabels.has(key) ? key : raw);
   if (category && category !== 'whisky') return category;
 
-  const version = normalize(record['酒款 / 版本'] || '');
-  const name = normalize(record['英文酒名'] || '');
+  const version = normalize(record.edition || '');
+  const name = normalize(record.name_en || '');
   if (version === 'bourbon' || categoryAliases.get(version) === 'bourbon' || bourbonBottlings.has(name)) return 'bourbon';
-  const brands = (record['涉及品牌'] || record['品牌'] || '').split('|').map(normalize).filter(Boolean);
+  const brands = (record.related_brands || record.brand || '').split('|').map(normalize).filter(Boolean);
   if (brands.length && brands.every(brand => scotchBrands.has(brand))) return 'scotch';
   if (categoryAliases.get(version) === 'tennessee' || /\btennessee whiske?y\b/.test(name) ||
-      (record['中文酒名'] || '').includes('田纳西威士忌')) return 'tennessee';
+      (record.name_zh || '').includes('田纳西威士忌')) return 'tennessee';
   if (/\bscotch whisky$/.test(name)) return 'scotch';
   if (/\bbourbon(?: whiske?y)?$/.test(name)) return 'bourbon';
   return category;
