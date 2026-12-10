@@ -56,50 +56,129 @@
     byId('rank-panel').hidden=!model.ranked.length;
     exportButton.disabled=!model.ranked.length&&!model.unrated.length;
   }
+  function placeByScore(entry,score){
+    const {ranked,slots,scoreCol}=model;
+    const old=ranked.indexOf(entry);
+    if(old>=0){
+      if(slots[old]===score)return old;
+      ranked.splice(old,1);
+      slots.splice(old,1);
+    }
+    const next=slots.findIndex((value,i)=>value<score||(value===score&&ranked[i].rowIndex>entry.rowIndex));
+    const pos=next<0?ranked.length:next;
+    entry.row[scoreCol]=(score/100).toFixed(2);
+    ranked.splice(pos,0,entry);
+    slots.splice(pos,0,score);
+    return pos;
+  }
+  function bindScoreForm(form,entry,scoreButton){
+    const ledger=model;
+    const name=entry.name_zh||entry.name, input=form.querySelector('input');
+    const clear=form.querySelector('.rank-clear');
+    let finished=false;
+    input.setAttribute('aria-label',name+'的个人评分');
+    input.oninput=()=>input.setCustomValidity('');
+    clear.onpointerdown=event=>event.preventDefault();
+    clear.onclick=()=>{
+      input.focus();
+      input.value='';
+      input.setCustomValidity('');
+    };
+    function cancel(focus){
+      if(scoreButton){
+        finished=true;
+        form.remove();
+        if(focus)scoreButton.focus();
+      }else{
+        input.value='';
+        input.setCustomValidity('');
+      }
+    }
+    function commit(focus){
+      if(finished||ledger!==model||!form.isConnected)return;
+      const value=input.value.trim();
+      if(!value&&!focus){cancel(false);return;}
+      if(!validScore(value)){
+        const message='请输入 0 至 100 的评分，最多两位小数。';
+        if(focus){input.setCustomValidity(message);input.reportValidity();}
+        else{cancel(false);showError(Error(name+'的评分未保存。'+message));}
+        return;
+      }
+      if(!scoreButton&&model.ranked.length>=10001){showError(Error('排名已达到 10001 条。'));return;}
+      const score=Math.round(Number(value)*100);
+      if(scoreButton&&score===Math.round(Number(entry.row[model.scoreCol])*100)){cancel(focus);return;}
+      finished=true;
+      cancelDrag();
+      const old=model.ranked.indexOf(entry);
+      const pos=placeByScore(entry,score);
+      form.closest('li').remove();
+      if(old<0){
+        model.unrated.splice(model.unrated.indexOf(entry),1);
+        updateCounts();
+      }
+      const row=rankedRow(entry,pos);
+      list.insertBefore(row,list.children[pos]||null);
+      const last=old<0?model.ranked.length-1:Math.max(old,pos);
+      for(let i=old<0?pos:Math.min(old,pos);i<=last;i++)setRank(list.children[i],model.ranked[i],i);
+      byId('rank-error').hidden=true;
+      if(focus)row.querySelector('.rank-score').focus();
+      say(name+'的个人评分已保存为 '+(score/100).toFixed(2)+'，第 '+(pos+1)+' 名。');
+    }
+    form.addEventListener('focusout',event=>{
+      if(!form.contains(event.relatedTarget))commit(false);
+    });
+    form.onsubmit=event=>{event.preventDefault();commit(true);};
+    form.onkeydown=event=>{
+      if(event.key==='Escape'){event.preventDefault();cancel(true);}
+    };
+    if(scoreButton){
+      input.value=scoreButton.textContent;
+      scoreButton.before(form);
+      input.focus();
+      input.select();
+    }else{
+      form.querySelector('[type=submit]').onpointerdown=event=>event.preventDefault();
+    }
+  }
   function unratedRow(entry){
     const row=byId('unrated-row').content.firstElementChild.cloneNode(true);
     row.querySelector('strong').textContent=(entry.name_zh||entry.name);
     row.querySelector('.rank-name span').textContent=entry.name_zh && entry.name_en!==entry.name_zh ? entry.name_en : '';
-    const input=row.querySelector('input');
-    input.setAttribute('aria-label',(entry.name_zh||entry.name)+'的个人评分');
-    input.oninput=()=>input.setCustomValidity('');
-    row.querySelector('form').onsubmit=event=>{
-      event.preventDefault();
-      if(!validScore(input.value)){
-        input.setCustomValidity('请输入 0 至 100 的评分，最多两位小数。');input.reportValidity();return;
-      }
-      if(model.ranked.length>=10001){showError(Error('排名已达到 10001 条。'));return;}
-      const score=Math.round(input.valueAsNumber*100);
-      const next=model.slots.findIndex((s,i)=>s<score||(s===score&&model.ranked[i].rowIndex>entry.rowIndex));
-      const pos=next<0?model.ranked.length:next;
-      cancelDrag();
-      entry.row[model.scoreCol]=(score/100).toFixed(2);
-      model.unrated.splice(model.unrated.indexOf(entry),1);
-      model.ranked.splice(pos,0,entry);
-      model.slots.splice(pos,0,score);
-      row.remove();updateCounts();render(pos);
-      say((entry.name_zh||entry.name)+'已加入排名，第 '+(pos+1)+' 名。');
-    };
+    bindScoreForm(row.querySelector('form'),entry);
     return row;
   }
   function showError(error){
     byId('rank-error').textContent=error.message;
     byId('rank-error').hidden=false;
   }
+  function setRank(row,entry,index){
+    row.querySelector('.rank-number').textContent=String(index+1);
+    row.querySelector('.rank-grip').setAttribute('aria-label','移动第 '+(index+1)+' 名，'+(entry.name_zh||entry.name));
+  }
+  function leaveScoreField(){
+    const active=document.activeElement;
+    if(active?.closest('.rank-field'))active.blur();
+  }
+  function rankedRow(entry,index){
+    const row=byId('rank-row').content.firstElementChild.cloneNode(true);
+    const name=entry.name_zh||entry.name;
+    row.querySelector('strong').textContent=name;
+    row.querySelector('.rank-name span').textContent=entry.name_zh && entry.name_en!==entry.name_zh ? entry.name_en : '';
+    const scoreButton=row.querySelector('.rank-score'), value=(model.slots[index]/100).toFixed(2);
+    scoreButton.textContent=value;
+    scoreButton.setAttribute('aria-label','修改'+name+'的个人评分，当前 '+value+' 分');
+    scoreButton.onclick=()=>{
+      cancelDrag();
+      leaveScoreField();
+      bindScoreForm(byId('rank-edit').content.firstElementChild.cloneNode(true),entry,scoreButton);
+    };
+    setRank(row,entry,index);
+    return row;
+  }
   function render(focusIndex){
-    const content=document.createDocumentFragment();
-    model.ranked.forEach((entry,index)=>{
-      const row=byId('rank-row').content.firstElementChild.cloneNode(true);
-      row.querySelector('.rank-number').textContent=String(index+1);
-      row.querySelector('strong').textContent=(entry.name_zh||entry.name);
-      row.querySelector('.rank-name span').textContent=entry.name_zh && entry.name_en!==entry.name_zh ? entry.name_en : '';
-      row.querySelector('.rank-score').textContent=(model.slots[index]/100).toFixed(2);
-      row.querySelector('button').setAttribute('aria-label','移动第 '+(index+1)+' 名，'+(entry.name_zh||entry.name));
-      content.append(row);
-    });
-    list.replaceChildren(content);
+    list.replaceChildren(...model.ranked.map(rankedRow));
     if(focusIndex!==undefined){
-      list.children[focusIndex].querySelector('button').focus({preventScroll:true});
+      list.children[focusIndex].querySelector('.rank-grip').focus({preventScroll:true});
       list.children[focusIndex].scrollIntoView({block:'nearest',behavior:'instant'});
     }
   }
@@ -163,8 +242,12 @@
     if(d.grip.hasPointerCapture(d.id))d.grip.releasePointerCapture(d.id);
   }
   list.addEventListener('pointerdown',event=>{
+    // Keep a tap on another score targeted until its click opens the next editor.
+    const active=document.activeElement;
+    if(active?.closest('.rank-field')&&event.target.closest('.rank-score')){event.preventDefault();return;}
     const grip=event.target.closest('.rank-grip');
     if(!grip || drag || !event.isPrimary || event.button!==0)return;
+    leaveScoreField();
     const row=grip.closest('li'), all=Array.from(list.children), from=all.indexOf(row);
     if(all.length<2)return;
     grip.setPointerCapture(event.pointerId);
@@ -197,6 +280,7 @@
     catch(error){if(current===revision)showError(error);}
   };
   exportButton.onclick=()=>{
+    leaveScoreField();
     const now=new Date();
     const pad=value=>String(value).padStart(2,'0');
     const date=String(now.getFullYear())+pad(now.getMonth()+1)+pad(now.getDate());

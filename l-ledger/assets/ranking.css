@@ -14,7 +14,12 @@
 #unrated-title { padding: .7rem 1rem; background: var(--header-bg); }
 .unrated-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-top: 1px solid var(--border); padding: .65rem 1rem; }
 .unrated-row form { display: flex; flex: none; align-items: center; gap: .4rem; }
-.unrated-row input { background: var(--card); color: var(--foreground); width: 5rem; padding: .38rem .45rem; font-size: 1rem; border: 1px solid var(--input); border-radius: .4rem; }
+.rank-field { position: relative; display: block; }
+.unrated-row .rank-field { width: 7rem; }
+.rank-field input { width: 100%; height: 44px; padding: .35rem 2.4rem .45rem .5rem; font-size: max(16px, 1rem); font-variant-numeric: tabular-nums; background: var(--card); color: var(--foreground); border: 1px solid var(--input); border-radius: .4rem; }
+.rank-clear { position: absolute; inset: 0 0 0 auto; width: 2.4rem; display: grid; place-items: center; color: var(--muted-foreground); border-radius: .4rem; }
+.rank-clear svg { width: 1.05rem; height: 1.05rem; }
+.rank-field input:placeholder-shown + .rank-clear { display: none; }
 .rank-guide { padding: .85rem 1rem; background: var(--header-bg); border-bottom: 1px solid var(--border); }
 .rank-guide svg { width: 1rem; height: 1rem; flex: none; }
 .rank-row { display: grid; grid-template-columns: 2rem minmax(0,1fr) 3.9rem 44px; align-items: center; gap: .7rem; padding: .65rem .85rem; }
@@ -24,7 +29,10 @@
 .rank-name { display: grid; gap: .12rem; overflow-wrap: anywhere; line-height: 1.4; }
 .rank-name strong { font-size: 1rem; font-weight: 620; }
 .rank-name span { color: var(--muted-foreground); font-size: .82rem; }
-.rank-score { color: var(--primary); font-size: 1.08rem; font-weight: 650; text-align: right; }
+.rank-score { min-height: 44px; color: var(--primary); font-size: 1.08rem; font-weight: 650; text-align: right; text-decoration: underline dotted; text-underline-offset: .2em; border-radius: .35rem; }
+.rank-score:hover, .rank-score:focus-visible { background: var(--soft); text-decoration-style: solid; }
+.rank-editor { grid-column: 3 / -1; min-width: 0; }
+.rank-editor ~ button { display: none; }
 .rank-grip { display: grid; place-items: center; width: 44px; height: 44px; color: var(--muted-foreground); border-radius: .45rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 button.rank-grip { cursor: grab; }
 .rank-grip svg { width: 1.25rem; height: 1.25rem; }
@@ -36,6 +44,6 @@ button.rank-grip { cursor: grab; }
 @media (max-width: 600px) {
   .ranking { padding: 1.2rem .65rem 3rem; }
   .rank-header { align-items: start; }
-  .rank-row { grid-template-columns: 1.3rem minmax(0,1fr) 3rem 44px; gap: .35rem; padding: .55rem .35rem; }
+  .rank-row { grid-template-columns: 1.3rem minmax(0,1fr) 3.7rem 44px; gap: .35rem; padding: .55rem .35rem; }
   .unrated-row { flex-wrap: wrap; padding: .65rem .75rem; }
 }
