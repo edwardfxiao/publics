@@ -251,7 +251,7 @@ function parseDB(text){
       quantity=remaining!==null&&remnant.originalSize>0&&r.volume_status!=='部分已知'?remaining/remnant.originalSize:null;
     }
     return {r,id,index,brands,date,year,specs,bookUnit,paidUnit,bookAverage:listedPrice===null&&purchasedUnits>1,paidAverage:recordedPaidUnit===null&&purchasedUnits>1,
-      quantity,amount,paid,remnant,volumeTotal,strength,community,storageKey,inputScore,kind:r.purchase_type,category,canRate,
+      quantity,amount,paid,sale:readSale(r,issue),remnant,volumeTotal,strength,community,storageKey,inputScore,kind:r.purchase_type,category,canRate,
       search:normalize([...searchable.map(k=>r[k]),...brands.map(b=>aliases[b]||'')].join(' '))};
   });
   indexBottlings(records);
@@ -546,7 +546,7 @@ backToTop.onclick=()=>{
   window.scrollTo(0,0);
 };
 const combinedBottles=new Set(['El Dorado 12 Year Old Rum','El Dorado 15 Year Old Rum','El Dorado 21 Year Old Rum','Dewar’s 21 Year Old','Dewar’s Double Double 21 Year Old'].map(normalize));
-const groupTotals=new Set(['book_unit_price_cny','paid_unit_price_cny','quantity','paid_amount_cny','amount_cny','purchased_volume_ml']);
+const groupTotals=new Set(['book_unit_price_cny','paid_unit_price_cny','quantity','paid_amount_cny','amount_cny','purchased_volume_ml','net_proceeds_cny']);
 function groupPurchases(records,sortField){
   const groups=new Map(), rows=[];
   for(const x of records){
@@ -561,20 +561,24 @@ function groupPurchases(records,sortField){
     if(!Array.isArray(group))return group;
     if(group.length===1)return group[0];
     const quantity=group.reduce((n,x)=>n+x.quantity,0);
-    const amount=sumMoney(group,'amount'),paid=sumMoney(group,'paid');
+    const {sales,paidCents,proceedsCents}=summarizeSpending(group);
+    const amount=sumMoney(group,'amount'),paid=paidCents/100;
     const prices=new Map();
     for(const x of group)prices.set(x.bookUnit,(prices.get(x.bookUnit)||0)+x.quantity);
     const priceNotes=[...prices].map(([price,qty])=>currency.format(price)+' × '+qty).join('，');
     return {...group[0],id:'group-'+group[0].id,items:group,quantity,amount,paid,
+      sale:sales.length?{netCents:proceedsCents}:null,
       bookUnit:averageUnitPrice(amount,quantity),paidUnit:averageUnitPrice(paid,quantity),bookAverage:true,paidAverage:true,priceNotes:'（'+priceNotes+'）',
       volumeTotal:group.every(x=>x.volumeTotal!==null)?group.reduce((sum,x)=>sum+x.volumeTotal,0):null};
   });
 }
-const descendingFirst=new Set([scoreColumn,userColumn,abvColumn,'book_unit_price_cny','paid_unit_price_cny','paid_amount_cny','amount_cny','quantity','purchased_on','whiskybase_checked_on']);
+const saleNumbers=new Set(['sold_quantity','sale_amount_cny','outbound_shipping_cny','platform_fee_percent','platform_fee_cny','net_proceeds_cny']);
+const descendingFirst=new Set([scoreColumn,userColumn,abvColumn,'book_unit_price_cny','paid_unit_price_cny','paid_amount_cny','amount_cny','quantity','purchased_on','whiskybase_checked_on','sale_recorded_on',...saleNumbers]);
 const numericFields=new Map([['amount_cny','amount'],['paid_amount_cny','paid'],['book_unit_price_cny','bookUnit'],['paid_unit_price_cny','paidUnit'],['quantity','quantity'],['purchased_volume_ml','volumeTotal'],
   [abvColumn,'strength'],[scoreColumn,'community'],['volume_ml','specs']]);
 function orderValue(record,field,ascending){
   if(field===userColumn&&!record.canRate)return null;
+  if(field==='net_proceeds_cny')return record.sale?.netCents??null;
   if(numericFields.has(field)){
     const value=record[numericFields.get(field)];
     if(!Array.isArray(value))return value;
@@ -583,7 +587,7 @@ function orderValue(record,field,ascending){
   }
   const raw=(field==='name_zh' ? record.r.name_zh || record.r.name : record.r[field]).trim();
   if(raw==='')return null;
-  return field===userColumn?Number(raw):raw;
+  return field===userColumn||saleNumbers.has(field)?Number(raw):raw;
 }
 function recordOrder(field,ascending){
   return (a,b)=>{
@@ -687,17 +691,55 @@ function run(){
     btn.setAttribute('aria-pressed',String(selected));
   }
   $('reset-kinds').hidden=!state.kinds.size&&!excludeKinds;
-  const totalAmount=currency.format(sumMoney(filtered,'amount'));
-  const totalPaid=currency.format(sumMoney(filtered,'paid'));
-  $('nominal').textContent=totalAmount;
-  $('footer-amount').textContent=totalAmount;
-  $('paid').textContent=totalPaid;
-  $('footer-paid').textContent=totalPaid;
+  renderSpending(filtered);
   $('count').textContent=display.format(filtered.length);
   $('brands-count').textContent=display.format(new Set(filtered.flatMap(x=>x.brands)).size);
   $('bottlings-count').textContent=display.format(new Set(filtered.flatMap(x=>x.bottlings)).size);
   $('export').disabled=$('export-scores').disabled=!filtered.length;
   $('export-all').disabled=!state.records.length; renderPage();
+}
+function formatCents(cents){
+  return cents===null?'—':'¥'+currency.format(cents/100);
+}
+function proceedsLine({r,sale,id}){
+  const line=node('li');
+  line.dataset.saleId=id;
+  const title=node('div',r.name_zh||r.name,'sale-title');
+  const quantity=r.sold_quantity?r.sold_quantity+' '+r.quantity_unit:'';
+  const meta=[r.sale_recorded_on,r.sale_type,quantity].filter(Boolean);
+  if(meta.length)title.append(node('small',meta.join(' · ')));
+  const amounts=node('dl');
+  for(const [label,cents] of [
+    ['成交金额',sale.grossCents],['寄出邮费',sale.shippingCents],
+    ['平台手续费',sale.feeCents],['净回款',sale.netCents],
+  ]){
+    const pair=node('div');
+    pair.append(node('dt',label),node('dd',formatCents(cents)));
+    amounts.append(pair);
+  }
+  line.append(title,amounts);
+  return line;
+}
+function showProceeds(open){
+  $('proceeds-details').hidden=!open;
+  $('toggle-proceeds').setAttribute('aria-expanded',String(open));
+}
+$('toggle-proceeds').onclick=()=>showProceeds($('proceeds-details').hidden);
+
+function renderSpending(records){
+  const {sales,paidCents,proceedsCents,spendingCents}=summarizeSpending(records);
+  function setAmount(id,value,footerId=id){
+    $(id).textContent=$('footer-'+footerId).textContent=currency.format(value);
+  }
+  setAmount('nominal',sumMoney(records,'amount'),'amount');
+  setAmount('paid',paidCents/100);
+  setAmount('proceeds',proceedsCents/100);
+  setAmount('net-spending',spendingCents/100);
+  $('proceeds-count').textContent=display.format(sales.length);
+  $('proceeds-note').textContent=sales.length?'已扣邮费和手续费':'暂无回款';
+  $('toggle-proceeds').hidden=!sales.length;
+  if(!sales.length)showProceeds(false);
+  $('proceeds-list').replaceChildren(...sales.map(proceedsLine));
 }
 function formatQuantity(x){
   if(!x.remnant)return display.format(x.quantity)+' '+x.r.quantity_unit;
@@ -723,6 +765,11 @@ function detailsRow(x){
   for(const [label,value] of [['类型',x.kind],['品牌',x.brands.join(' / ')],['数量',formatQuantity(x)],['账面单价（元）',unitPriceLabel(x.bookUnit,x.bookAverage)],['实付单价（元）',unitPriceLabel(x.paidUnit,x.paidAverage)],['账面金额（元）',currency.format(x.amount)]]){
     const box=node('div',undefined,'phone-fact'),dd=node('dd');dd.append(value);box.append(node('dt',label),dd);dl.append(box);
   }
+  if(x.sale){
+    const box=node('div',undefined,'net-cost');
+    box.append(node('dt','本笔回款后支出'),node('dd',formatCents(Math.round(x.paid*100)-x.sale.netCents)));
+    dl.append(box);
+  }
   if(x.strength.length){const box=node('div');box.append(node('dt','酒精度'),node('dd',x.strength.map(n=>n+'%').join(' / ')+' · '+(x.r.abv_source||'ABV')));dl.append(box);}
   const refs=ratingLinks(x.r);
   if(refs.childNodes.length){
@@ -742,10 +789,20 @@ function appendPurchase(fragment,x,member=false){
     const tr=node('tr',undefined,member?'purchase-line':''),name=node('td'),button=node('button',x.r.name_zh||x.r.name,'detail-button');
     const isOpen=x.items?state.openGroup===x.id:state.expanded===x.id;
     button.setAttribute('aria-expanded',String(isOpen));button.dataset.id=x.id;
-    button.onclick=()=>{
+    if(isOpen&&!x.items)button.setAttribute('aria-controls','record-details-'+x.id);
+    tr.dataset.purchaseId=x.id;
+    tr.classList.toggle('purchase-open',isOpen);
+    function toggleDetails(){
       if(x.items){state.openGroup=isOpen?null:x.id;state.expanded=null;}
       else state.expanded=isOpen?null:x.id;
       renderPage();[...$('results').querySelectorAll('button')].find(b=>b.dataset.id===x.id)?.focus({preventScroll:true});
+    }
+    button.onclick=toggleDetails;
+    tr.onclick=event=>{
+      if(event.defaultPrevented||event.target.closest('button,a,input,select,textarea,label'))return;
+      const selection=window.getSelection();
+      if(selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0).intersectsNode(tr))return;
+      toggleDetails();
     };
     const photoBtn=node('button',undefined,'photo-thumb');photoBtn.type='button';
     const ps=productPhotos(x.r);
@@ -774,9 +831,10 @@ function appendPurchase(fragment,x,member=false){
     };
     if(x.items){
       const toggle=node('button',isOpen?'收起明细':x.items.length+' 笔明细','rate-link');
-      toggle.type='button';toggle.setAttribute('aria-expanded',String(isOpen));toggle.onclick=button.onclick;
+      toggle.type='button';toggle.setAttribute('aria-expanded',String(isOpen));toggle.onclick=toggleDetails;
       meta.append(toggle);
     }else if(x.canRate)meta.append(my);
+    if(x.sale)meta.append(badge('净回款 '+formatCents(x.sale.netCents),'proceeds'));
     titleBlock.append(meta);
     if(x.remnant){
       const original=node('div',undefined,'original-bottle');
@@ -849,6 +907,7 @@ function displayDB({columns,records},label){
   document.title=loaded?document.querySelector('#ledger h1').textContent:'上传文件';
   $('upload-error').hidden=true;$('upload-error').textContent='';
   $('empty').textContent=records.length?'没有符合条件的购买记录。':'这份 CSV 没有购买记录。';
+  showProceeds(false);
   buildOptions();clearFilters();$('source').textContent=label;showNotice('');
   updateBackToTop();
 }

@@ -64,6 +64,14 @@ const ledgerColumnLabels = {
   photo_url: '瓶图网址',
   reference_entry: '参考条目',
   subtotal_cny: '小计',
+  sale_recorded_on: '回款记账日期',
+  sale_type: '出售类型',
+  sold_quantity: '售出数量',
+  sale_amount_cny: '成交金额',
+  outbound_shipping_cny: '寄出邮费',
+  platform_fee_percent: '平台费率（%）',
+  platform_fee_cny: '平台手续费',
+  net_proceeds_cny: '净回款',
 };
 const legacyLedgerColumns = new Map(Object.entries(ledgerColumnLabels).map(([key,label]) => [label,key]));
 
