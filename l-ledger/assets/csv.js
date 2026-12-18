@@ -21,7 +21,7 @@ function parseCSV(text) {
   return all;
 }
 
-// Stable CSV/database keys, with labels used by the UI and older exports.
+// UI labels for database columns and report fields.
 const ledgerColumnLabels = {
   record_id: '记录编号',
   name: '默认酒名',
@@ -73,37 +73,33 @@ const ledgerColumnLabels = {
   platform_fee_cny: '平台手续费',
   net_proceeds_cny: '净回款',
 };
-const legacyLedgerColumns = new Map(Object.entries(ledgerColumnLabels).map(([key,label]) => [label,key]));
-
 function ledgerColumnLabel(key) {
   return Object.hasOwn(ledgerColumnLabels,key) ? ledgerColumnLabels[key] : key;
 }
 
+// Full ledger schema from Whisky.Database.20261214-0945.csv. Reports use separate formats.
+const databaseColumns = [
+  'record_id', 'name', 'name_en', 'name_zh', 'brand',
+  'related_brands', 'edition', 'abv_percent', 'abv_source', 'whiskybase_score',
+  'whiskybase_url', 'whiskybase_match', 'whiskybase_checked_on', 'personal_score', 'purchase_type',
+  'category', 'unit_price_cny', 'quantity', 'quantity_unit', 'amount_cny',
+  'paid_amount_cny', 'volume_ml', 'volume_status', 'purchased_volume_ml', 'sample_order',
+  'purchased_on', 'notes', 'cask_number', 'bottle_number', 'photo_status',
+  'photo_names', 'photo_files', 'photo_notes', 'sale_recorded_on', 'sale_type',
+  'sold_quantity', 'sale_amount_cny', 'outbound_shipping_cny', 'platform_fee_percent', 'platform_fee_cny',
+  'net_proceeds_cny',
+];
+
 function parseLedgerRows(text) {
-  const rows=parseCSV(text);
-  if(!rows.length)return rows;
-  const [header,...data]=rows;
-  const columns=header.map(key=>legacyLedgerColumns.get(key) ?? key);
-  if(new Set(columns).size!==columns.length)throw Error('表头含有重复列名。');
-  const names=['name','name_en','name_zh'];
-  const first=columns.findIndex(key=>names.includes(key));
-  if(first<0)return [columns,...data];
-  const others=columns.map((key,index)=>names.includes(key)?-1:index).filter(index=>index>=0);
-  const normalized=others.map(i=>columns[i]);
-  normalized.splice(first,0,...names);
-  const [primary,en,zh]=names.map(key=>columns.indexOf(key));
-  return [normalized,...data.map((row,index)=>{
-    if(row.length!==header.length)throw Error('第 '+(index+2)+' 行的列数与表头不符。');
-    const original=row[primary] ?? '';
-    let english=row[en] ?? '', chinese=row[zh] ?? '';
-    if(!english && !chinese){
-      if(/\p{Script=Han}/u.test(original))chinese=original;
-      else english=original;
-    }
-    const result=others.map(i=>row[i]);
-    result.splice(first,0,english||chinese,english,chinese);
-    return result;
-  })];
+  const [header, ...rows] = parseCSV(text);
+  if (!header) throw Error('文件为空。');
+  if (header.length !== databaseColumns.length || header.some((key, i) => key !== databaseColumns[i])) {
+    throw Error('请选择 ' + databaseColumns.length + ' 列的全量账本 CSV。请勿使用筛选报表或评分表。');
+  }
+  for (const [index, row] of rows.entries()) {
+    if (row.length !== header.length) throw Error('第 ' + (index + 2) + ' 行的列数与表头不符。');
+  }
+  return [header, ...rows];
 }
 
 function validScore(s){return typeof s==='string' && /^\d{1,3}(?:\.\d{1,2})?$/.test(s) && Number(s)<=100;}
@@ -111,6 +107,13 @@ function validScore(s){return typeof s==='string' && /^\d{1,3}(?:\.\d{1,2})?$/.t
 function ledgerCsvText(rows){
   const escape=v=>/[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
   return '\uFEFF'+rows.map(row=>row.map(escape).join(',')).join('\r\n')+'\r\n';
+}
+
+function csvFileName(baseName, now = new Date()) {
+  const pad = value => String(value).padStart(2, '0');
+  const date = String(now.getFullYear()) + pad(now.getMonth() + 1) + pad(now.getDate());
+  const time = pad(now.getHours()) + pad(now.getMinutes());
+  return `${baseName}.${date}-${time}.csv`;
 }
 
 function downloadCsv(rows,filename){

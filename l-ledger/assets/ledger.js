@@ -1,7 +1,5 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const required = ['record_id','name','name_en','name_zh','brand','related_brands','edition','purchase_type','category','quantity','quantity_unit','amount_cny','paid_amount_cny','volume_ml','volume_status','purchased_volume_ml','sample_order','purchased_on','notes'];
-const aliases = {Ardbeg:'阿贝',Arran:'艾伦',Balvenie:'百富',Bowmore:'波摩',Bunnahabhain:'布纳哈本','Caol Ila':'卡尔里拉',Clynelish:'克里尼利基',Craigellachie:'克莱嘉赫','Dewar’s':'帝王',GlenAllachie:'格兰纳里奇','Johnnie Walker':'尊尼获加',Kilchoman:'齐侯门',Lagavulin:'乐加维林',Laphroaig:'拉弗格',Macallan:'麦卡伦',Mortlach:'慕赫',Tamdhu:'檀都',Plantation:'蔗园',Diplomático:'外交官','Ron Zacapa':'萨凯帕',Yamazaki:'山崎',Glenlivet:'格兰威特',Edradour:'埃德拉多尔',GlenDronach:'格兰多纳',Glenmorangie:'格兰杰',Dalmore:'大摩',Glenfarclas:'格兰花格',Aultmore:'欧摩',Benriach:'本利亚克',Aberlour:'亚伯乐',Glengoyne:'格兰哥尼',Springbank:'云顶','Wild Turkey':'威凤凰','Maker’s Mark':'美格','Michter’s':'酩帝斯','Buffalo Trace':'水牛足迹'};
 const display = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
 const bottleCount = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 const currency = new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -11,107 +9,7 @@ const state={columns:[],records:[],matches:[],brands:new Set(),brandOptions:[],k
 const filterSelects=document.querySelectorAll('#filter-fields [data-choice]:not(#brand-choice)');
 const choices=new Map();
 let brandQuery='';
-const abvColumn='abv_percent', scoreColumn='whiskybase_score', userColumn='personal_score';
 Object.assign(rangeNames,{strength:'酒精度',community:'Whiskybase 评分',personal:'个人评分'});
-// Photo lookup for older CSV files without a local image column.
-const savedImagePaths=new Map([
-  ["Aberlour 18 Year Old", "assets/aberlour-18-year-old-251eab1a8b.webp"],
-  ["Ardbeg 10 Year Old", "assets/ardbeg-10-year-old-e047a8ff0d.webp"],
-  ["Ardbeg Corryvreckan", "assets/ardbeg-corryvreckan-ab63a4a8ed.webp"],
-  ["Ardbeg Uigeadail", "assets/ardbeg-uigeadail-0ff606709c.webp"],
-  ["Arran 10 Year Old", "assets/arran-10-year-old-aa50f575b2.webp"],
-  ["Arran Bourbon Cask", "assets/arran-bourbon-cask-185bd85cf6.webp"],
-  ["Arran Machrie Moor Cask Strength", "assets/arran-machrie-moor-cask-strength-70c669a496.webp"],
-  ["Arran Port Cask", "assets/arran-port-cask-d5b13d9bec.webp"],
-  ["Arran Quarter Cask Strength", "assets/arran-quarter-cask-strength-4913dfbc83.webp"],
-  ["Arran Red Wine Cask", "assets/arran-red-wine-cask-36a12c22d7.webp"],
-  ["Arran Sauternes Cask", "assets/arran-sauternes-cask-839c32eccb.webp"],
-  ["Arran Sherry Cask Strength", "assets/arran-sherry-cask-strength-6587f07361.webp"],
-  ["Aultmore 18 Year Old", "assets/aultmore-18-year-old-c20e49c8d5.webp"],
-  ["Benriach 21 Year Old Peated", "assets/benriach-21-year-old-peated-680ef29fc1.webp"],
-  ["Bowmore 12 Year Old (Chinese Calligraphy Packaging)", "assets/bowmore-12-year-old-chinese-calligraphy-packaging-c0fcca393a.webp"],
-  ["Bowmore 12 Year Old Sherry Cask", "assets/bowmore-12-year-old-sherry-cask-eaf8c86c4d.webp"],
-  ["Bowmore 15 Year Old Sherry Cask", "assets/bowmore-15-year-old-sherry-cask-a03f30618d.webp"],
-  ["Bowmore 18 Year Old (Gift Set)", "assets/bowmore-18-year-old-gift-set-0997b5416a.webp"],
-  ["Bowmore 18 Year Old Bourbon and Sherry Casks", "assets/bowmore-18-year-old-bourbon-and-sherry-casks-bcdc4a9e11.webp"],
-  ["Bowmore 18 Year Old Double Sherry Cask", "assets/bowmore-18-year-old-double-sherry-cask-5d47130d1c.webp"],
-  ["Buffalo Trace Bourbon", "assets/buffalo-trace-bourbon-9b6b814d44.webp"],
-  ["Bunnahabhain 12 Year Old", "assets/bunnahabhain-12-year-old-ea603aed2c.webp"],
-  ["Bunnahabhain Aonadh", "assets/bunnahabhain-aonadh-8b3afca622.webp"],
-  ["Bunnahabhain Stiùireadair", "assets/bunnahabhain-stiuireadair-7613ccf88e.webp"],
-  ["Bunnahabhain Toiteach A Dhà", "assets/bunnahabhain-toiteach-a-dha-f46ea64e9f.webp"],
-  ["Caol Ila 10 Year Old (Signatory Vintage, White Label)", "assets/caol-ila-10-year-old-signatory-vintage-white-label-2242e67865.webp"],
-  ["Caol Ila 13 Year Old", "assets/caol-ila-13-year-old-fc9508f6d8.webp"],
-  ["Caol Ila 13 Year Old (Gordon & MacPhail, Spirit of Scotland)", "assets/caol-ila-13-year-old-gordon-macphail-spirit-of-scotland-3a86be8993.webp"],
-  ["Caol Ila 18 Year Old", "assets/caol-ila-18-year-old-0e3220ae2e.webp"],
-  ["Caol Ila 19 Year Old (Gordon & MacPhail, Connoisseurs Choice, 2003)", "assets/caol-ila-19-year-old-gordon-macphail-connoisseurs-choice-2003-ee8115fc97.webp"],
-  ["Caol Ila Distillers Edition", "assets/caol-ila-distillers-edition-ca17b8678c.webp"],
-  ["Clynelish 12 Year Old Special Releases 2022", "assets/clynelish-12-year-old-special-releases-2022-7db7cc7cec.webp"],
-  ["Clynelish 14 Year Old", "assets/clynelish-14-year-old-692b51b75c.webp"],
-  ["Clynelish Distillers Edition", "assets/clynelish-distillers-edition-57fe0009c2.webp"],
-  ["Craigellachie 13 Year Old", "assets/craigellachie-13-year-old-2f29f15168.webp"],
-  ["Craigellachie 17 Year Old", "assets/craigellachie-17-year-old-36f0fe1d01.webp"],
-  ["Dewar’s Double Double 21 Year Old", "assets/dewars-21-year-old-efd1dec7fc.webp"],
-  ["Diplomático Rum", "assets/diplomatico-reserva-exclusiva-reference.webp"],
-  ["Edradour 12 Year Old Cask Strength Sherry Cask", "assets/edradour-12-year-old-cask-strength-sherry-cask-31c9274160.webp"],
-  ["El Dorado 12 Year Old Rum", "assets/el-dorado-12-year-old-rum.webp"],
-  ["El Dorado 15 Year Old Rum", "assets/el-dorado-15-year-old-rum.webp"],
-  ["El Dorado 21 Year Old Rum", "assets/el-dorado-21-year-old-rum.webp"],
-  ["Glenfarclas 12 Year Old", "assets/glenfarclas-12-year-old-a6772cf47d.webp"],
-  ["Glenfarclas 18 Year Old", "assets/glenfarclas-18-year-old-efb0a46f59.webp"],
-  ["Glenfarclas 25 Year Old", "assets/glenfarclas-25-year-old-7e4023c105.webp"],
-  ["Glengoyne 18 Year Old", "assets/glengoyne-18-year-old-362f7f4f63.webp"],
-  ["Glenmorangie Sauternes Cask", "assets/glenmorangie-sauternes-cask-ab745d4274.webp"],
-  ["Johnnie Walker Black Label 12 Year Old", "assets/johnnie-walker-black-label.webp"],
-  ["Johnnie Walker Blue Label", "assets/johnnie-walker-blue-label-58a9b13888.webp"],
-  ["Kilchoman Loch Gorm 2023 Edition", "assets/kilchoman-loch-gorm-2023.webp"],
-  ["Kilchoman Sanaig", "assets/kilchoman-sanaig-6cca79b59c.webp"],
-  ["Lagavulin 11 Year Old Offerman Edition (4th Edition)", "assets/lagavulin-11-year-old-offerman-edition-4th-edition-c791d0b822.webp"],
-  ["Lagavulin 12 Year Old Special Releases 2021", "assets/lagavulin-12-year-old-special-releases-2021-b4c1cfaaa6.webp"],
-  ["Lagavulin 16 Year Old", "assets/lagavulin-16-year-old-028bd07477.webp"],
-  ["Lagavulin 8 Year Old", "assets/lagavulin-8-year-old-08eb538068.webp"],
-  ["Lagavulin Distillers Edition", "assets/lagavulin-distillers-edition-8731aeb7d1.webp"],
-  ["Laphroaig 10 Year Old", "assets/laphroaig-10-year-old-c7032c4414.webp"],
-  ["Laphroaig 10 Year Old Cask Strength", "assets/laphroaig-10-cask-strength-reference.webp"],
-  ["Laphroaig 10 Year Old Sherry Oak", "assets/laphroaig-10-year-old-sherry-oak-9770ca1ef3.webp"],
-  ["Laphroaig 12 Year Old (Exclusive to Travellers)", "assets/laphroaig-12-year-old-exclusive-to-travellers-973ef9bdd6.webp"],
-  ["Laphroaig Quarter Cask", "assets/laphroaig-quarter-cask-f3537251cf.webp"],
-  ["Maker’s Mark 46", "assets/makers-mark-46-30789928a1.webp"],
-  ["Michter’s Bourbon", "assets/michters-bourbon-18d0443402.webp"],
-  ["Mortlach 12 Year Old (Signatory Vintage)", "assets/mortlach-12-year-old-signatory-vintage-08e2154eca.webp"],
-  ["Mortlach 15 Year Old (Gordon & MacPhail)", "assets/mortlach-15-year-old-gordon-macphail-f3a34a3415.webp"],
-  ["Mortlach 16 Year Old", "assets/mortlach-16-year-old-e334147c8c.webp"],
-  ["Plantation 5 Year Old Rum", "assets/plantation-5-year-old-rum-23d0a5c744.webp"],
-  ["Plantation XO", "assets/plantation-xo-01586fdf21.webp"],
-  ["Ron Zacapa 23", "assets/ron-zacapa-23-df2e4f51f6.webp"],
-  ["Springbank 15 Year Old", "assets/springbank-15-year-old-e3db9d48c8.webp"],
-  ["Tamdhu 12 Year Old", "assets/tamdhu-12-year-old-110d81f0fa.webp"],
-  ["Tamdhu 15 Year Old", "assets/tamdhu-15-year-old-3da5f99f7c.webp"],
-  ["The Balvenie 12 Year Old Single Barrel", "assets/the-balvenie-12-year-old-single-barrel-915f199197.webp"],
-  ["The Balvenie 15 Year Old Single Barrel Sherry Cask", "assets/the-balvenie-15-year-old-single-barrel-sherry-cask-15901d85dc.webp"],
-  ["The Balvenie 18 Year Old Pedro Ximénez Cask", "assets/the-balvenie-18-year-old-pedro-ximenez-cask-3139e585c9.webp"],
-  ["The Dalmore 12 Year Old Sherry Cask", "assets/the-dalmore-12-year-old-sherry-cask-38b5efabd2.webp"],
-  ["The GlenAllachie 10 Year Old Cask Strength Batch 10", "assets/glenallachie-10-year-old-cask-strength-batch-10.webp"],
-  ["The GlenAllachie 10 Year Old Cask Strength Batch 11", "assets/the-glenallachie-10-year-old-cask-strength-batch-11-6e539d343e.webp"],
-  ["The GlenAllachie 12 Year Old", "assets/the-glenallachie-12-year-old-6e738ff7d2.webp"],
-  ["The GlenAllachie 15 Year Old", "assets/the-glenallachie-15-year-old-1bb8e99b35.webp"],
-  ["The GlenDronach 12, 15, 18 and 21 Year Old Tasting", "assets/glendronach-12-original-3484a4c215.webp | assets/the-glendronach-15-year-old-c3431f1d37.webp | assets/the-glendronach-18-year-old-16fb2223bf.webp | assets/glendronach-21-parliament-8bb1506676.webp"],
-  ["The GlenDronach 15 Year Old", "assets/the-glendronach-15-year-old-c3431f1d37.webp"],
-  ["The GlenDronach 18 Year Old", "assets/the-glendronach-18-year-old-16fb2223bf.webp"],
-  ["The Glenlivet 12 Year Old Double Oak", "assets/glenlivet-12-double-oak.webp"],
-  ["The Glenlivet 12 Year Old Sherry Cask", "assets/the-glenlivet-12-year-old-sherry-cask-ea644e97ce.webp"],
-  ["The Glenlivet 15 Year Old French Oak", "assets/the-glenlivet-15-year-old-french-oak-aa65169d7b.webp"],
-  ["The Glenlivet Nàdurra Cask Strength", "assets/glenlivet-nadurra-oloroso-reference.webp"],
-  ["The Macallan 10 Year Old Cask Strength (Estate Edition)", "assets/macallan-10-cask-strength-script-estate.webp"],
-  ["The Macallan 12 Year Old Double Cask", "assets/the-macallan-12-year-old-double-cask-de88689d37.webp"],
-  ["The Macallan 12 Year Old Sherry Oak", "assets/the-macallan-sherry-oak-12-years-old-pre-2025-packaging-0ea4fd8eb9.webp"],
-  ["The Macallan 18 Year Old Sherry Oak", "assets/the-macallan-18-year-old-sherry-oak-67ba6550ea.webp"],
-  ["The Macallan Rare Cask Black", "assets/the-macallan-rare-cask-black-8ce1c7caf1.webp"],
-  ["The Macallan Sherry Oak 12 Years Old (Pre-2025 Packaging)", "assets/the-macallan-sherry-oak-12-years-old-pre-2025-packaging-0ea4fd8eb9.webp"],
-  ["The Macallan Sherry Oak 18 Years Old (2025 Release)", "assets/the-macallan-sherry-oak-18-years-old-2025-release-f791b61292.webp"],
-  ["The Yamazaki 12 Year Old", "assets/the-yamazaki-12-year-old-f6bea9973f.webp"],
-  ["Wild Turkey Rare Breed", "assets/wild-turkey-rare-breed-fb6a0407e6.webp"]
-]);
 const imageStatus=r=>r.photo_status||'未配图';
 function links(s){return (s||'').split(' | ').map(v=>v.trim());}
 function webAddress(value){
@@ -158,105 +56,6 @@ function badge(label, colorClass) {
   if(colorClass)el.classList.add(colorClass);
   return el;
 }
-function remnantPurchase(r, listedPrice){
-  const kind=r.purchase_type.trim(), note=r.notes;
-  const isRemnant=kind==='余瓶'||kind==='整瓶（余瓶）'||kind==='余瓶购入'||
-    (kind==='整瓶'&&/余瓶购入|购入余瓶|购入(?:瓶中)?剩余|购入时剩余/.test(note));
-  if(!isRemnant)return null;
-
-  // This older purchase stores the confirmed whole-bottle price in 单价.
-  const known2021=r.record_id==='W0029'&&r.name_en==='Lagavulin 12 Year Old Special Releases 2021';
-  const caolIla700=r.cask_number==='302374'&&/\/whiskies\/whisky\/243632(?:\/|$)/.test(r.whiskybase_url);
-  const sizeInNote=note.match(/(?:原瓶(?:容量)?|原规格)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:ml\b|毫升)/i);
-  const priceInNote=note.match(/(?:原瓶价|原价)\s*[:：]?\s*[¥￥]?\s*(\d[\d,]*(?:\.\d+)?)/);
-  const size=r.original_volume_ml?.trim()||sizeInNote?.[1];
-  const price=r.original_price_cny?.trim()||priceInNote?.[1].replaceAll(',','');
-  return {
-    originalSize:size&&Number.isFinite(Number(size))?Number(size):(known2021||caolIla700)?700:null,
-    originalPrice:price&&Number.isFinite(Number(price))?Number(price):known2021?listedPrice:null
-  };
-}
-function averageUnitPrice(total,units){
-  return units>0?Math.round(Math.round(total*100)/units)/100:null;
-}
-function parseDB(text){
-  const [columns,...table]=parseLedgerRows(text);
-  if(!columns)throw Error('文件为空。');
-  if(new Set(columns).size!==columns.length) throw Error('表头含有重复列名。');
-  const missing=required.filter(k=>!columns.includes(k));
-  if(missing.length)throw Error('请选择数据库格式的 CSV，缺少列：'+missing.map(ledgerColumnLabel).join('、')+'。');
-  // Detailed exports end with a report footer. Only purchases enter the database.
-  const last=table.at(-1);
-  if(last?.length===columns.length && columns.every((column,i)=>{
-    if(column==='name'||column==='name_zh')return last[i]==='合计';
-    if(column==='amount_cny'||column==='paid_amount_cny')return /^\d+(?:\.\d+)?$/.test(last[i]);
-    return last[i]==='';
-  }))table.pop();
-  const ids=new Set();
-  const modernColumns=columns.filter(k=>!['photo_source','photo_url','reference_entry'].includes(k));
-  for(const k of [abvColumn,'abv_source',scoreColumn,'whiskybase_url','whiskybase_match','whiskybase_checked_on',userColumn,'photo_files']){
-    if(!modernColumns.includes(k))modernColumns.push(k);
-  }
-  const searchable=modernColumns.filter(k=>!['photo_files','whiskybase_url',userColumn].includes(k));
-  const records=table.map((values,index)=>{
-    const issue=s=>new Error('第 '+(index+2)+' 行：'+s);
-    if(values.length!==columns.length)throw issue('列数与表头不一致。');
-    const r=Object.fromEntries(columns.map((k,i)=>[k,values[i]]));
-    const id=r.record_id;
-    if(!id.trim()||ids.has(id))throw issue('记录编号为空或重复。');
-    ids.add(id);
-    if(!columns.includes('photo_files'))r.photo_files=savedImagePaths.get(r.name_en)||'';
-    if(!columns.includes('whiskybase_url'))r.whiskybase_url=r.reference_entry||'';
-    for(const k of modernColumns)r[k]??='';
-    const strength=percentageList(r[abvColumn],issue),community=percentageList(r[scoreColumn],issue);
-    const category=drinkCategory(r), canRate=isPersonalRatingCategory(category);
-    const inputScore=r[userColumn].trim();
-    if(canRate&&inputScore&&!validScore(inputScore))throw issue('个人评分须在 0 至 100 之间，最多两位小数。');
-    // Keep existing personal ratings accessible when a bottling name is corrected.
-    let ratingName=r.name_en;
-    if(id==='W0022'&&ratingName==='The GlenAllachie 10 Year Old Cask Strength Batch 10') ratingName='The GlenAllachie 10 Year Old Cask Strength';
-    if(id==='W0026'&&ratingName==='Kilchoman Loch Gorm 2023 Edition') ratingName='Kilchoman Loch Gorm';
-    if(id==='W0124'&&ratingName==='The Glenlivet 12 Year Old Double Oak') ratingName='The Glenlivet 12 Year Old Sherry Cask';
-    if(['W0020','W0021','W0070'].includes(id)&&ratingName==='Dewar’s Double Double 21 Year Old') ratingName='Dewar’s 21 Year Old';
-    const storageKey='whisky-ledger/rating/v1/'+id+'/'+ratingName;
-    if(canRate){
-      try{
-        const draft=JSON.parse(localStorage.getItem(storageKey));
-        if(draft && draft.base===inputScore && (draft.value===''||validScore(draft.value)))r[userColumn]=draft.value;
-      }catch{}
-    }
-    function number(v,key){
-      if(!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v.trim())||!Number.isFinite(Number(v)))throw issue(key+'需要非负数值。');
-      return Number(v);
-    }
-    const specs=r.volume_ml.trim()?r.volume_ml.split('|').map(v=>number(v,'规格容量')):[];
-    const brands=r.related_brands.split('|').map(v=>v.trim()).filter(Boolean);
-    const date=r.purchased_on.trim();
-    const year=/^\d{4}-\d{2}-\d{2}$/.test(date)?date.slice(0,4):date?'年份未记':'日期未记';
-    function optionalPrice(field){
-      const value=r[field]?.trim();
-      return !value||['未知','未记','—'].includes(value)?null:number(value,ledgerColumnLabel(field));
-    }
-    const purchasedUnits=number(r.quantity,'数量');
-    const amount=number(r.amount_cny,'金额'), paid=number(r.paid_amount_cny,'实付金额');
-    const listedPrice=optionalPrice('book_unit_price_cny')??optionalPrice('unit_price_cny'), recordedPaidUnit=optionalPrice('paid_unit_price_cny');
-    // A remnant is one purchased item even when its volume is a fraction of a bottle.
-    const bookUnit=listedPrice??averageUnitPrice(amount,purchasedUnits);
-    const paidUnit=recordedPaidUnit??averageUnitPrice(paid,purchasedUnits);
-    const remnant=remnantPurchase(r,listedPrice);
-    const volumeTotal=r.purchased_volume_ml.trim()?number(r.purchased_volume_ml,'购入总量'):null;
-    let quantity=purchasedUnits;
-    if(remnant){
-      const remaining=volumeTotal??(specs.length===1?specs[0]*purchasedUnits:null);
-      quantity=remaining!==null&&remnant.originalSize>0&&r.volume_status!=='部分已知'?remaining/remnant.originalSize:null;
-    }
-    return {r,id,index,brands,date,year,specs,bookUnit,paidUnit,bookAverage:listedPrice===null&&purchasedUnits>1,paidAverage:recordedPaidUnit===null&&purchasedUnits>1,
-      quantity,amount,paid,sale:readSale(r,issue),remnant,volumeTotal,strength,community,storageKey,inputScore,kind:r.purchase_type,category,canRate,
-      search:normalize([...searchable.map(k=>r[k]),...brands.map(b=>aliases[b]||'')].join(' '))};
-  });
-  indexBottlings(records);
-  return {columns:modernColumns,records};
-}
 function indexBottlings(records){
   const idsByName=new Map();
   for(const record of records){
@@ -286,10 +85,6 @@ function indexBottlings(records){
     record.bottlings=sameName?.size===1?[...sameName]:['name:'+record.bottlingName];
   }
 }
-function percentageList(s,issue){
-  if(!s.trim())return [];
-  return s.split('|').map(t=>{const s=t.trim();if(!validScore(s))throw issue('度数或评分超出 0 至 100 的范围。');return Number(s);});
-}
 function ratingLinks(r,layout='detail'){
   const box=node('span',undefined,'wb-links'), urls=links(r.whiskybase_url),scores=links(r[scoreColumn]),names=links(r.photo_names);
   const column=layout==='column', match=r.whiskybase_match||'';
@@ -317,20 +112,66 @@ function ratingLinks(r,layout='detail'){
   if(column&&box.hasChildNodes()&&qualifier)box.append(node('small',qualifier));
   return box;
 }
+let ratingSession;
+const ratingDrafts = new Map();
+
+function ratingStorageKey(record) {
+  return 'whisky-ledger/rating/v1/' + record.id + '/' + record.r.name_en;
+}
+
+function showRatingDrafts() {
+  $('rating-drafts').hidden = !ratingDrafts.size;
+  $('rating-drafts-note').textContent = '已使用 CSV 里的评分。本机另有 ' + ratingDrafts.size + ' 条不同的评分草稿。';
+}
+
+function findRatingDrafts(records) {
+  ratingDrafts.clear();
+  for (const record of records) {
+    if (!record.canRate) continue;
+    try {
+      const draft = JSON.parse(localStorage.getItem(ratingStorageKey(record)));
+      if (draft?.base !== record.inputScore || draft.value === record.inputScore) continue;
+      if (draft.value === '' || validScore(draft.value)) ratingDrafts.set(record, draft.value);
+    } catch {}
+  }
+  showRatingDrafts();
+}
+
+$('apply-drafts').onclick = () => {
+  const rows = [];
+  for (const [record, value] of ratingDrafts) {
+    record.r.personal_score = value;
+    rows.push(record.r);
+  }
+  ratingSession.publish(rows);
+  ratingDrafts.clear();
+  showRatingDrafts();
+  run();
+};
+$('ignore-drafts').onclick = () => {
+  ratingDrafts.clear();
+  showRatingDrafts();
+};
+
 function ratingEditor(x){
   const wrap=node('div',undefined,'score-editor wide');
   const form=node('form'),label=node('label','个人评分（百分制）'),input=fromTemplate('number-template');
   input.id='personal-score-input';label.htmlFor=input.id;input.min='0';input.max='100';input.step='0.01';
   input.placeholder='未评';input.value=x.r[userColumn];
   const save=node('button','保存评分');save.type='submit';
-  const hint=node('small','保存在此浏览器，导出 CSV 可保留评分。');
+  const hint=node('small','评分会暂存为本机草稿。换电脑前，请导出全量 CSV。');
   form.append(label,input,save);wrap.append(form,hint);
   form.onsubmit=e=>{
     e.preventDefault();const s=input.value.trim();
     if(input.validity.badInput||(s&&!validScore(s))){input.setCustomValidity('请输入 0 至 100 的评分，最多两位小数。');input.reportValidity();return;}
-    const value=s===''?'':String(Number(s));x.r[userColumn]=value;
+    const value=s===''?'':Number(s).toFixed(2);
+    x.r[userColumn]=value;
+    ratingSession.publish([x.r]);
+    ratingDrafts.delete(x);
+    showRatingDrafts();
+    const storageKey=ratingStorageKey(x);
     let persistent=true;
-    try{if(value===x.inputScore)localStorage.removeItem(x.storageKey);else localStorage.setItem(x.storageKey,JSON.stringify({base:x.inputScore,value}));}catch{persistent=false;}
+    try{if(value===x.inputScore)localStorage.removeItem(storageKey);else localStorage.setItem(storageKey,JSON.stringify({base:x.inputScore,value}));}catch{persistent=false;}
     run();
     showNotice(persistent?(value===''?'已清除这条记录的个人评分。':'已保存个人评分 '+value+' / 100。'):'本次页面已更新评分。此浏览器无法本地保存，请导出 CSV。');
   };
@@ -578,7 +419,15 @@ const numericFields=new Map([['amount_cny','amount'],['paid_amount_cny','paid'],
   [abvColumn,'strength'],[scoreColumn,'community'],['volume_ml','specs']]);
 function orderValue(record,field,ascending){
   if(field===userColumn&&!record.canRate)return null;
-  if(field==='net_proceeds_cny')return record.sale?.netCents??null;
+  if (payoutFields.includes(field)) {
+    if (!record.sales.length) return null;
+    if (field === 'net_proceeds_cny') return record.sale.netCents;
+    if (field === 'sale_recorded_on') return record.sales.map(sale => sale.fields[field]).sort().at(-1);
+    if (field === 'sale_type') return record.sales.map(sale => sale.fields[field]).join(' ');
+    const values = record.sales.map(sale => Number(sale.fields[field]));
+    if (field === 'platform_fee_percent') return ascending ? Math.min(...values) : Math.max(...values);
+    return values.reduce((sum, value) => sum + value, 0);
+  }
   if(numericFields.has(field)){
     const value=record[numericFields.get(field)];
     if(!Array.isArray(value))return value;
@@ -695,18 +544,21 @@ function run(){
   $('count').textContent=display.format(filtered.length);
   $('brands-count').textContent=display.format(new Set(filtered.flatMap(x=>x.brands)).size);
   $('bottlings-count').textContent=display.format(new Set(filtered.flatMap(x=>x.bottlings)).size);
-  $('export').disabled=$('export-scores').disabled=!filtered.length;
+  $('export-scores').disabled=!filtered.length;
+  $('export').disabled=!state.records.length;
+  $('export-options').querySelector('[value="detail"]').disabled=!filtered.length;
+  $('export-options').querySelector('[value="summary"]').disabled=!filtered.length;
   $('export-all').disabled=!state.records.length; renderPage();
 }
 function formatCents(cents){
   return cents===null?'—':'¥'+currency.format(cents/100);
 }
-function proceedsLine({r,sale,id}){
+function proceedsLine(record, sale){
+  const {r,id} = record;
   const line=node('li');
   line.dataset.saleId=id;
   const title=node('div',r.name_zh||r.name,'sale-title');
-  const quantity=r.sold_quantity?r.sold_quantity+' '+r.quantity_unit:'';
-  const meta=[r.sale_recorded_on,r.sale_type,quantity].filter(Boolean);
+  const meta=[sale.fields.sale_recorded_on, sale.fields.sale_type, ledgerBottleCode(record,sale.number)].filter(Boolean);
   if(meta.length)title.append(node('small',meta.join(' · ')));
   const amounts=node('dl');
   for(const [label,cents] of [
@@ -717,7 +569,8 @@ function proceedsLine({r,sale,id}){
     pair.append(node('dt',label),node('dd',formatCents(cents)));
     amounts.append(pair);
   }
-  line.append(title,amounts);
+  const edit = payoutAction(record, sale.number);
+  line.append(title,amounts,edit);
   return line;
 }
 function showProceeds(open){
@@ -735,11 +588,13 @@ function renderSpending(records){
   setAmount('paid',paidCents/100);
   setAmount('proceeds',proceedsCents/100);
   setAmount('net-spending',spendingCents/100);
-  $('proceeds-count').textContent=display.format(sales.length);
+  const payouts = sales.flatMap(record => record.sales.map(sale => ({record,sale})));
+  payouts.sort((a,b) => b.sale.fields.sale_recorded_on.localeCompare(a.sale.fields.sale_recorded_on));
+  $('proceeds-count').textContent=display.format(payouts.length);
   $('proceeds-note').textContent=sales.length?'已扣邮费和手续费':'暂无回款';
   $('toggle-proceeds').hidden=!sales.length;
   if(!sales.length)showProceeds(false);
-  $('proceeds-list').replaceChildren(...sales.map(proceedsLine));
+  $('proceeds-list').replaceChildren(...payouts.map(({record,sale}) => proceedsLine(record,sale)));
 }
 function formatQuantity(x){
   if(!x.remnant)return display.format(x.quantity)+' '+x.r.quantity_unit;
@@ -778,7 +633,9 @@ function detailsRow(x){
     box.append(node('dt','Whiskybase'),dd);dl.append(box);
   }
   if(x.canRate)dl.append(ratingEditor(x));
-  td.append(dl);tr.append(td);return tr;
+  td.append(dl);
+  if (canRegisterPayout(x) || x.sales.length) td.append(bottleActions(x));
+  tr.append(td);return tr;
 }
 function originalBottleValue(label,value){
   const block=node('div',value,'bottle-reference');
@@ -901,6 +758,19 @@ function renderPage(){
 }
 function displayDB({columns,records},label){
   const loaded=columns.length>0;
+  if ($('payout-dialog').open) $('payout-dialog').close();
+  markPayoutsExported();
+  $('new-payout').disabled = !records.some(canRegisterPayout);
+  ratingSession?.close();
+  ratingSession = createRatingSession(records, rows => {
+    for (const record of ratingDrafts.keys()) {
+      if (rows.includes(record.r)) ratingDrafts.delete(record);
+    }
+    showRatingDrafts();
+    run();
+  });
+  findRatingDrafts(records);
+  indexBottlings(records);
   state.columns=columns;state.records=records;
   $('ledger').hidden=!loaded;
   $('upload-view').hidden=loaded;
@@ -912,18 +782,27 @@ function displayDB({columns,records},label){
   updateBackToTop();
 }
 let loadSequence=0;
-let rankingFile=null;
+let rankingFileName = '';
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) ratingSession?.close();
+});
 $('rank-open').onclick=()=>{
-  if(!rankingFile)return;
+  if(!rankingFileName)return;
   const ticket=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
   const ranking=window.open(ledgerTheme.pageUrl('ranking.html#'+ticket),'_blank');
   if(!ranking){showNotice('请允许打开排序页，或直接打开 ranking.html 并选择账本 CSV。');return;}
-  const file=rankingFile;
-  const edits=state.records.filter(x=>x.r[userColumn]!==x.inputScore).map(x=>[x.id,x.r[userColumn]]);
+  const session = ratingSession;
   const receive=event=>{
     if(event.source!==ranking || event.data?.rankingTicket!==ticket || !event.ports[0])return;
     if(location.protocol!=='file:' && event.origin!==location.origin)return;
-    event.ports[0].postMessage({...file,edits});
+    if (session !== ratingSession) { cleanup(); return; }
+    const scores = new MessageChannel();
+    session.connect(scores.port1);
+    event.ports[0].postMessage({
+      name: rankingFileName,
+      text: ledgerCsvText(databaseRows(state)),
+      scores: scores.port2,
+    }, [scores.port2]);
     ledgerTheme.connect(event.ports[0],true);cleanup();
   };
   const cleanup=()=>{window.removeEventListener('message',receive);clearTimeout(timer);};
@@ -931,28 +810,32 @@ $('rank-open').onclick=()=>{
   const timer=setTimeout(cleanup,30000);
 };
 $('upload').onclick=$('load').onclick=()=>$('file').click();
-$('unload-db').onclick=()=>{
+$('unload-db').onclick=()=>beforeReplacingLedger(()=>{
   ++loadSequence;
-  rankingFile=null;
+  rankingFileName='';
   if($('photo-dialog').open)$('photo-dialog').close();
   $('photo-gallery').replaceChildren();$('photo-title').textContent='';$('photo-note').textContent='';
   displayDB({columns:[],records:[]},'');
   $('upload').focus();
-};
+});
 $('file').onchange=async event=>{
   const f=event.target.files[0];event.target.value='';if(!f)return;
   const seq=++loadSequence;
   try{
     const text=await f.text();
     if(seq!==loadSequence)return;
-    displayDB(parseDB(text),'当前文件 · '+f.name);
-    rankingFile={name:f.name,text};
-    $('load').focus({preventScroll:true});
+    const database = parseDB(text);
+    beforeReplacingLedger(() => {
+      if (seq !== loadSequence) return;
+      displayDB(database,'当前文件 · '+f.name);
+      rankingFileName=f.name;
+      $('load').focus({preventScroll:true});
+    });
   }catch(e){
     if(seq!==loadSequence)return;
     if(state.columns.length)showNotice('载入失败。'+e.message);
     else{
-      $('upload-error').textContent='无法读取这份 CSV，请重新选择文件。';
+      $('upload-error').textContent='载入失败。'+e.message;
       $('upload-error').hidden=false;
     }
   }
@@ -964,7 +847,7 @@ function sumMoney(records,key){
 function detailedReport(records){
   const columns=state.columns;
   const totals=new Map([['name','合计'],['name_zh','合计'],['amount_cny',sumMoney(records,'amount').toFixed(2)],['paid_amount_cny',sumMoney(records,'paid').toFixed(2)]]);
-  return [columns,...records.map(x=>columns.map(c=>x.r[c])),columns.map(c=>totals.get(c)??'')];
+  return [...databaseRows({records}),columns.map(c=>totals.get(c)??'')];
 }
 function subtotalReport(records){
   const orderSizes=new Map(), orders=new Map(), rows=[];
@@ -994,10 +877,10 @@ const scoreOptions=$('score-export-options');
 function filteredCsvName(prefix,suffix){
   const scope=state.exportScope.replace(/\s*\/\s*/gu,'／').replace(/[<>:"\\|?*\u0000-\u001f\u007f]/gu,'_').replace(/\s+/gu,' ').trim();
   const encoder=new TextEncoder();
-  const end='-'+suffix+'.csv';
+  const end='-'+csvFileName(suffix);
   const start=prefix+'-';
   if(encoder.encode(start+scope+end).length<=240)return start+scope+end;
-  // Keep the export options, count and extension intact even with long search terms.
+  // Keep the export options, count and timestamp intact even with long search terms.
   let remaining=240-encoder.encode(start+'…'+end).length,shortScope='';
   for(const char of scope){
     const size=encoder.encode(char).length;
@@ -1035,23 +918,23 @@ scoreOptions.onsubmit=event=>{
   const suffix=wbFilter+(order===scoreColumn?'WB评分':'个人评分')+'降序-'+rows.length+'条';
   downloadCsv([columns,...rows],filteredCsvName('筛选评分',suffix));
 };
-const exportDialog=$('export-dialog');
-function openExport(event){
-  exportDialog.dataset.scope=event.currentTarget.id;
-  $('export-title').textContent=event.currentTarget.textContent;
-  exportDialog.showModal();
-}
-$('export').onclick=$('export-all').onclick=openExport;
-$('export-options').onsubmit=event=>{
-  const format=event.submitter?.value;
-  if(format!=='summary'&&format!=='detail')return;
-  const full=exportDialog.dataset.scope==='export-all';
-  const records=full?state.records:state.matches;
-  if(!records.length)return;
-  if(format==='summary'){
-    downloadCsv(subtotalReport(records),full?'Whisky.Purchases.With.Sample.Subtotals.csv':filteredCsvName('威士忌筛选结果',records.length+'条-含订单小计'));
-  }else{
-    downloadCsv(detailedReport(records),full?'Whisky.Database.csv':filteredCsvName('威士忌筛选结果',records.length+'条'));
+$('export-all').onclick = () => {
+  downloadDatabase(state);
+  markPayoutsExported();
+};
+$('export').onclick = () => $('export-dialog').showModal();
+$('export-options').onsubmit = event => {
+  const format = event.submitter?.value;
+  if (format === 'all-summary') {
+    downloadCsv(subtotalReport(state.records), csvFileName('Whisky.Purchases.With.Sample.Subtotals'));
+    return;
+  }
+  const records = state.matches;
+  if (!records.length) return;
+  if (format === 'summary') {
+    downloadCsv(subtotalReport(records), filteredCsvName('威士忌筛选结果', records.length + '条-含订单小计'));
+  } else if (format === 'detail') {
+    downloadCsv(detailedReport(records), filteredCsvName('威士忌筛选结果', records.length + '条'));
   }
 };
 $('clear').onclick=clearFilters;$('query').oninput=changeFilter;

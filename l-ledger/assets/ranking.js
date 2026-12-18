@@ -5,59 +5,53 @@
   let model=null, drag=null, revision=0;
   const say=message=>{byId('rank-status').textContent=message;};
 
-  function readLedger(text,edits=[]) {
-    const rows=parseLedgerRows(text), header=rows[0]||[], column=key=>header.indexOf(key);
-    if(new Set(header).size!==header.length)throw Error('表头中有重复列名。');
-    for(const key of ['record_id','name','name_en','name_zh','purchase_type']){
-      if(column(key)<0)throw Error('账本缺少「'+ledgerColumnLabel(key)+'」列。');
+  let ratingSession;
+
+  function buildRanking(database, name) {
+    const ranked = [], unrated = [];
+    // Entries reference the original rows. Sorting never reorders the database.
+    for (const {r: row, index, canRate, kind} of database.records) {
+      if (!canRate || !['整瓶','余瓶','整瓶（余瓶）'].includes(kind.trim())) continue;
+      const entry = {row, name: row.name, name_zh: row.name_zh, name_en: row.name_en, rowIndex: index};
+      if (row.personal_score.trim()) ranked.push(entry);
+      else unrated.push(entry);
     }
-    if(column('personal_score')<0){
-      header.push('personal_score');
-      for(const row of rows.slice(1))row.push('');
-    }
-    const scoreCol=column('personal_score'), pending=new Map(edits), seen=new Set(), ranked=[], unrated=[];
-    for(let i=1;i<rows.length;i++){
-      const row=rows[i], id=row[column('record_id')], zh=row[column('name_zh')], kind=row[column('purchase_type')];
-      if(row.length!==header.length)throw Error('第 '+(i+1)+' 行的列数与表头不符。');
-      if(i===rows.length-1 && !id && zh==='合计' && !kind)continue;
-      if(!id.trim() || seen.has(id))throw Error('第 '+(i+1)+' 行的记录编号为空或重复。');
-      seen.add(id);
-      const record=Object.fromEntries(header.map((key,index)=>[key,row[index]]));
-      if(!isPersonalRatingCategory(drinkCategory(record)))continue;
-      if(pending.has(id))row[scoreCol]=pending.get(id);
-      if(!['整瓶','余瓶','整瓶（余瓶）'].includes(kind.trim()))continue;
-      const raw=row[scoreCol].trim();
-      const entry={row,name:row[column('name')],name_zh:zh,name_en:row[column('name_en')],rowIndex:i};
-      if(!raw)unrated.push(entry);
-      else {
-        if(!validScore(raw))throw Error(id+' 的个人评分须为 0 至 100，最多两位小数。');
-        ranked.push(entry);
-      }
-    }
-    const cents=entry=>Math.round(Number(entry.row[scoreCol])*100);
-    ranked.sort((a,b)=>cents(b)-cents(a));
-    if(ranked.length>10001)throw Error('百分制保留两位小数，最多可排列 10001 条不同名次。');
-    return {rows,scoreCol,ranked,unrated,slots:ranked.map(cents)};
+    const cents = entry => Math.round(Number(entry.row.personal_score) * 100);
+    ranked.sort((a,b) => cents(b) - cents(a));
+    if (ranked.length > 10001) throw Error('百分制保留两位小数，最多可排列 10001 条不同名次。');
+    return {database, name, ranked, unrated, slots: ranked.map(cents)};
   }
 
-  function openFile(text,name,edits) {
-    const next=readLedger(text,edits);
+  function displayRanking(next) {
     cancelDrag();
-    model=next;
-    model.name=name;
-    byId('rank-error').hidden=true;
+    model = next;
+    byId('rank-error').hidden = true;
     byId('unrated-list').replaceChildren(...model.unrated.map(unratedRow));
     updateCounts();
     render();
   }
+
+  function openFile(text, name, scores) {
+    const database = parseDB(text);
+    const next = buildRanking(database, name);
+    ratingSession?.close();
+    ratingSession = createRatingSession(database.records, () => displayRanking(buildRanking(database, name)));
+    if (scores) ratingSession.connect(scores);
+    displayRanking(next);
+  }
+
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) ratingSession?.close();
+  });
+
   function updateCounts(){
     byId('rank-source').textContent=model.name+' · '+model.ranked.length+' 条已评分 · '+model.unrated.length+' 条待评分';
     byId('unrated-panel').hidden=!model.unrated.length;
     byId('rank-panel').hidden=!model.ranked.length;
-    exportButton.disabled=!model.ranked.length&&!model.unrated.length;
+    exportButton.disabled=!model.database.records.length;
   }
   function placeByScore(entry,score){
-    const {ranked,slots,scoreCol}=model;
+    const {ranked,slots}=model;
     const old=ranked.indexOf(entry);
     if(old>=0){
       if(slots[old]===score)return old;
@@ -66,7 +60,8 @@
     }
     const next=slots.findIndex((value,i)=>value<score||(value===score&&ranked[i].rowIndex>entry.rowIndex));
     const pos=next<0?ranked.length:next;
-    entry.row[scoreCol]=(score/100).toFixed(2);
+    entry.row.personal_score=(score/100).toFixed(2);
+    ratingSession.publish([entry.row]);
     ranked.splice(pos,0,entry);
     slots.splice(pos,0,score);
     return pos;
@@ -106,7 +101,7 @@
       }
       if(!scoreButton&&model.ranked.length>=10001){showError(Error('排名已达到 10001 条。'));return;}
       const score=Math.round(Number(value)*100);
-      if(scoreButton&&score===Math.round(Number(entry.row[model.scoreCol])*100)){cancel(focus);return;}
+      if(scoreButton&&score===Math.round(Number(entry.row.personal_score)*100)){cancel(focus);return;}
       finished=true;
       cancelDrag();
       const old=model.ranked.indexOf(entry);
@@ -184,16 +179,21 @@
   }
   function move(from,to,keyboard=false){
     if(from===to)return;
-    const {ranked,slots,scoreCol}=model;
+    const {ranked,slots}=model;
     const [entry]=ranked.splice(from,1);
     ranked.splice(to,0,entry);
     // Imported ties need distinct positions to survive a CSV export and re-import.
+    const changed = [];
     let ceiling=10000;
     ranked.forEach((item,i)=>{
       slots[i]=Math.min(ceiling,Math.max(ranked.length-1-i,slots[i]));
       ceiling=slots[i]-1;
-      if(Math.round(Number(item.row[scoreCol])*100)!==slots[i])item.row[scoreCol]=(slots[i]/100).toFixed(2);
+      if(Math.round(Number(item.row.personal_score)*100)!==slots[i]) {
+        item.row.personal_score=(slots[i]/100).toFixed(2);
+        changed.push(item.row);
+      }
     });
+    ratingSession.publish(changed);
     render(keyboard?to:undefined);
     say((entry.name_zh||entry.name)+'移至第 '+(to+1)+' 名，'+(slots[to]/100).toFixed(2)+' 分。');
   }
@@ -281,11 +281,7 @@
   };
   exportButton.onclick=()=>{
     leaveScoreField();
-    const now=new Date();
-    const pad=value=>String(value).padStart(2,'0');
-    const date=String(now.getFullYear())+pad(now.getMonth()+1)+pad(now.getDate());
-    const time=pad(now.getHours())+pad(now.getMinutes());
-    downloadCsv(model.rows,'Whisky.Database.'+date+'-'+time+'.csv');
+    downloadDatabase(model.database);
     say('已导出完整账本。');
   };
 
@@ -295,8 +291,8 @@
     const channel=new MessageChannel();
     channel.port1.onmessage=event=>{
       ledgerTheme.connect(channel.port1);
-      if(revision)return;
-      try{openFile(event.data.text,event.data.name,event.data.edits);}
+      if(revision){event.data.scores.close();return;}
+      try{openFile(event.data.text,event.data.name,event.data.scores);}
       catch(error){showError(error);}
     };
     window.opener.postMessage({rankingTicket:ticket},location.protocol==='file:'?'*':location.origin,[channel.port2]);
