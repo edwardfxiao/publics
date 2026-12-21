@@ -3,8 +3,7 @@
 // Bottle numbers are positions within the purchase, independent of sorting,
 // filters and the manufacturer's optional printed bottle number.
 function canRegisterPayout(record) {
-  return (record.kind === '整瓶' || record.remnant || record.sales.length > 0) &&
-    bottleCountFor(record) > 0;
+  return canTrackBottles(record) && record.emptyBottles.size < bottleCountFor(record);
 }
 
 function payoutAction(record, number) {
@@ -18,17 +17,56 @@ function payoutAction(record, number) {
   return edit;
 }
 
-function bottleActions(record) {
+function emptyBottleAction(record, number, empty) {
+  const button = fromTemplate(empty ? 'undo-empty-template' : 'mark-empty-template');
+  const code = ledgerBottleCode(record,number);
+  button.dataset.bottleCode = code;
+  button.setAttribute('aria-label',button.textContent + ' · ' + code);
+  button.onclick = () => {
+    const section = button.closest('.bottle-actions');
+    setBottleEmpty(record, number, !empty);
+    ratingSession.publishEmpty(record, number);
+    $('new-payout').disabled = !state.records.some(canRegisterPayout);
+    if ($('empty-only').checked) {
+      // Undoing the last empty bottle removes this purchase from the results.
+      if (!record.emptyBottles.size) state.expanded = null;
+      run();
+      const focus = $('results').querySelector('.bottle-actions .empty-action') ?? $('empty-only');
+      focus.focus({preventScroll:true});
+    } else {
+      // Leave the rating input and scroll position untouched.
+      updateEmptyBottleCount();
+      const updated = bottleActions(record);
+      section.replaceWith(updated);
+      updated.querySelector('[data-bottle-number="' + number + '"] .empty-action').focus({preventScroll:true});
+    }
+    notifyLedgerChange(code + (empty ? ' · 已撤销空瓶标记' : ' · 已标为空瓶'));
+  };
+  return button;
+}
+
+function bottleActions(record, emptyOnly = false) {
   const section = node('section', undefined, 'bottle-actions');
-  const title = node('h3', '酒瓶与回款');
+  const title = node('h3', emptyOnly ? '空瓶明细' : '酒瓶与回款');
   const count = bottleCountFor(record);
-  title.append(node('small', '已回款 ' + record.sales.length + ' / ' + count));
+  const emptyCount = record.emptyBottles.size;
+  const available = count - record.sales.length - emptyCount;
+  title.append(node('small', emptyOnly ? '已喝完 ' + emptyCount + ' / ' + count
+    : '在手 ' + available + ' · 空瓶 ' + emptyCount + ' · 已回款 ' + record.sales.length));
   section.append(title);
   for (let number = 1; number <= count; number++) {
+    if (emptyOnly && !record.emptyBottles.has(number)) continue;
     const sale = record.sales.find(entry => entry.number === number);
-    const item = node('div');
-    const status = sale ? [sale.fields.sale_recorded_on, sale.fields.sale_type, formatCents(sale.netCents)].join(' · ') : '未售';
-    item.append(node('b',ledgerBottleCode(record,number)), node('small',status), payoutAction(record,number));
+    const empty = record.emptyBottles.has(number);
+    const item = node('div',undefined,'bottle-row');
+    item.dataset.bottleNumber = number;
+    item.dataset.bottleState = sale ? 'sold' : empty ? 'empty' : 'available';
+    const status = sale ? [sale.fields.sale_recorded_on, sale.fields.sale_type, formatCents(sale.netCents)].join(' · ')
+      : empty ? '已喝完' : '在手';
+    const actions = node('div',undefined,'bottle-buttons');
+    if (!sale && isBottlePurchase(record)) actions.append(emptyBottleAction(record,number,empty));
+    if (!empty) actions.append(payoutAction(record,number));
+    item.append(node('b',ledgerBottleCode(record,number)), node('small',status), actions);
     section.append(item);
   }
   return section;
@@ -40,6 +78,7 @@ const payoutEditor = (() => {
   const filters = [...picker.querySelectorAll('[data-state-filter]')];
   const controls = Object.fromEntries(['gross','shipping','rate','date'].map(key => [key,$('payout-'+key)]));
   let selected, status, options, confirming;
+  let salesOnly = false;
 
   function bottleInfo(record,number) {
     const {r} = record;
@@ -64,7 +103,7 @@ const payoutEditor = (() => {
 
   function renderOptions() {
     const terms = normalize(search.value).split(/\s+/).filter(Boolean);
-    const matched = options.filter(item => terms.every(term => item.search.includes(term)));
+    const matched = salesOnly ? options : options.filter(item => terms.every(term => item.search.includes(term)));
     const sold = matched.filter(item => item.sold).length;
     const counts = {all:matched.length, sold, available:matched.length-sold};
     for (const button of filters) {
@@ -78,7 +117,14 @@ const payoutEditor = (() => {
       const button = fromTemplate('bottle-option-template');
       button.dataset.bottleCode = item.code;
       button.dataset.sold = String(item.sold);
-      button.prepend(...bottleInfo(item.record,item.number),node('span',item.sold?'已回款':'未售','bottle-state'));
+      const [photo, info] = bottleInfo(item.record, item.number);
+      let label = item.sold ? '已回款' : '未售';
+      if (item.sale) {
+        const {sale_recorded_on, sale_type} = item.sale.fields;
+        info.append(node('small', sale_recorded_on + ' · ' + sale_type));
+        label = formatCents(item.sale.netCents);
+      }
+      button.prepend(photo, info, node('span', label, 'bottle-state'));
       button.onclick = () => open(item.record,item.number,true);
       fragment.append(button);
     }
@@ -87,26 +133,45 @@ const payoutEditor = (() => {
     results.scrollTop = 0;
   }
 
-  function showPicker(reset) {
-    if (reset) {
-      options = [];
-      for (const record of state.records.filter(canRegisterPayout)) {
-        const wb = links(record.r.whiskybase_url).map(url => url.match(/whisky\/(?:WB)?(\d+)/i)?.[1]).filter(Boolean);
-        for (let number = 1; number <= bottleCountFor(record); number++) {
-          const code = ledgerBottleCode(record,number);
-          options.push({record,number,code,sold:record.sales.some(entry => entry.number === number),
-            search:normalize([record.r.name,record.r.name_en,record.r.name_zh,record.r.brand,code,record.r.bottle_number,...wb.map(id=>'WB'+id)].join(' '))});
-        }
+  function editSales(records) {
+    const sales = records.flatMap(record => record.sales.map(sale => ({
+      record, sale, number: sale.number, code: ledgerBottleCode(record, sale.number), sold: true,
+    })));
+    if (sales.length === 1) return open(sales[0].record, sales[0].number);
+    if (sales.length) showPicker(true, sales);
+  }
+
+  function allBottleOptions() {
+    const bottles = [];
+    for (const record of state.records.filter(canRegisterPayout)) {
+      const wb = links(record.r.whiskybase_url).map(url => url.match(/whisky\/(?:WB)?(\d+)/i)?.[1]).filter(Boolean);
+      for (let number = 1; number <= bottleCountFor(record); number++) {
+        if (record.emptyBottles.has(number)) continue;
+        const code = ledgerBottleCode(record,number);
+        bottles.push({record,number,code,sold:record.sales.some(entry => entry.number === number),
+          search:normalize([record.r.name,record.r.name_en,record.r.name_zh,record.r.brand,code,record.r.bottle_number,...wb.map(id=>'WB'+id)].join(' '))});
       }
+    }
+    return bottles;
+  }
+
+  function showPicker(reset, sales = null) {
+    if (reset) {
+      salesOnly = Boolean(sales);
+      options = sales ?? allBottleOptions();
+      picker.querySelector('.bottle-filters').hidden = salesOnly;
+      picker.classList.toggle('sales-only', salesOnly);
       search.value = '';
       status = 'all';
       renderOptions();
     }
-    $('payout-title').textContent = '酒瓶库 · 选择回款酒瓶';
+    $('payout-title').textContent = salesOnly ? '选择要编辑的回款' : '酒瓶库 · 选择回款酒瓶';
+    $('payout-back').setAttribute('aria-label', salesOnly ? '返回回款列表' : '返回酒瓶库');
     $('payout-back').hidden = form.hidden = true;
     picker.hidden = false;
     if (!dialog.open) dialog.showModal();
-    if (reset) search.focus();
+    if (reset && salesOnly) results.querySelector('button')?.focus();
+    else if (reset) search.focus();
     else [...results.children].find(button => button.dataset.bottleCode === selected.code)?.focus();
   }
 
@@ -155,6 +220,7 @@ const payoutEditor = (() => {
   }
 
   function open(record, number, fromPicker = false) {
+    if (record.emptyBottles.has(number)) return;
     const previous = record.sales.find(entry => entry.number === number);
     const values = previous?.fields;
     selected = {record, number, previous, code:ledgerBottleCode(record,number)};
@@ -185,7 +251,7 @@ const payoutEditor = (() => {
     dialog.close();
     run();
     const message = payout ? (previous?'已更新':'已登记') + '净回款 ' + formatCents(payout.netCents) : '已删除回款';
-    notifyPayoutChange(code + ' · ' + message);
+    notifyLedgerChange(code + ' · ' + message);
   }
 
   $('new-payout').onclick = () => showPicker(true);
@@ -221,12 +287,12 @@ const payoutEditor = (() => {
     const payout = preview(true);
     if (payout) commit(payout);
   };
-  return {open};
+  return {open, editSales};
 })();
 
-let payoutsChanged = false;
+let ledgerChanged = false;
 function beforeReplacingLedger(proceed) {
-  if (!payoutsChanged) return proceed();
+  if (!ledgerChanged) return proceed();
   const pending = $('payout-pending');
   pending.returnValue = 'cancel';
   pending.onclose = () => {
@@ -237,19 +303,19 @@ function beforeReplacingLedger(proceed) {
   pending.showModal();
 }
 
-function notifyPayoutChange(message) {
-  payoutsChanged = true;
+function notifyLedgerChange(message) {
+  ledgerChanged = true;
   $('payout-saved-text').textContent = message + '。请导出保存。';
   $('payout-saved').hidden = false;
 }
-function markPayoutsExported() {
-  payoutsChanged = false;
+function markLedgerChangesExported() {
+  ledgerChanged = false;
   $('payout-saved').hidden = true;
 }
 $('payout-export').onclick = () => $('export-all').click();
 $('payout-dismiss').onclick = () => { $('payout-saved').hidden = true; };
 window.addEventListener('beforeunload', event => {
-  if (payoutsChanged) {
+  if (ledgerChanged) {
     event.preventDefault();
     event.returnValue = true;
   }

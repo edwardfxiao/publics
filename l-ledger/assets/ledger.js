@@ -5,16 +5,12 @@ const bottleCount = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 const currency = new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const collator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 const rangeNames = {paid:'实付金额', amount:'金额', bookUnit:'账面单价', paidUnit:'实付单价', spec:'单瓶 / 分杯规格', volumeTotal:'购入总量', quantity:'购买数量'};
-const state={columns:[],records:[],matches:[],brands:new Set(),brandOptions:[],kinds:new Set(),page:1,expanded:null};
+const state={columns:[],records:[],matches:[],brands:new Set(),brandOptions:[],kinds:new Set(),tags:new Map(),tagFilter:new Set(),page:1,expanded:null};
 const filterSelects=document.querySelectorAll('#filter-fields [data-choice]:not(#brand-choice)');
 const choices=new Map();
 let brandQuery='';
 Object.assign(rangeNames,{strength:'酒精度',community:'Whiskybase 评分',personal:'个人评分'});
 const imageStatus=r=>r.photo_status||'未配图';
-function links(s){return (s||'').split(' | ').map(v=>v.trim());}
-function webAddress(value){
-  try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}
-}
 function productPhotos(r){
   const names=links(r.photo_names);
   return links(r.photo_files).map((url,i)=>({url,name:names[i]||r.name_zh||r.name}))
@@ -56,34 +52,16 @@ function badge(label, colorClass) {
   if(colorClass)el.classList.add(colorClass);
   return el;
 }
-function indexBottlings(records){
-  const idsByName=new Map();
-  for(const record of records){
-    const r=record.r,match=r.whiskybase_match||'';
-    const name=normalize(r.name).trim().replace(/\s+/g,' ');
-    const cask=normalize(r.cask_number||'').replace(/\s+/g,'');
-    record.bottlingName=JSON.stringify([name,cask]);
-    const ids=links(r.whiskybase_url).map(url=>{
-      const safe=webAddress(url);
-      if(!safe)return '';
-      const u=new URL(safe);
-      if(!['www.whiskybase.com','whiskybase.com'].includes(u.hostname))return '';
-      return u.pathname.match(/\/whisky\/(?:WB)?(\d+)(?:\/|$)/i)?.[1]||'';
-    }).filter(Boolean);
-    record.hasWbEntry=ids.length>0;
-    const tasting=match==='各酒款参考';
-    const matched=match==='对应版本'||match==='同款条目参考'&&!cask;
-    record.bottlings=tasting?ids.map(id=>'wb:'+id):matched&&ids.length===1?['wb:'+ids[0]]:[];
-    if(!tasting && record.bottlings.length){
-      if(!idsByName.has(record.bottlingName))idsByName.set(record.bottlingName,new Set());
-      idsByName.get(record.bottlingName).add(record.bottlings[0]);
-    }
-  }
-  for(const record of records){
-    if(record.bottlings.length)continue;
-    const sameName=idsByName.get(record.bottlingName);
-    record.bottlings=sameName?.size===1?[...sameName]:['name:'+record.bottlingName];
-  }
+function editBadge(label, kind, action, dialogId, onEdit) {
+  const button = fromTemplate('edit-badge-template');
+  button.classList.add(kind);
+  button.dataset.testid = kind + '-badge';
+  button.textContent = label;
+  button.title = action;
+  button.setAttribute('aria-label', action + ' · ' + label);
+  button.setAttribute('aria-controls', dialogId);
+  button.onclick = onEdit;
+  return button;
 }
 function ratingLinks(r,layout='detail'){
   const box=node('span',undefined,'wb-links'), urls=links(r.whiskybase_url),scores=links(r[scoreColumn]),names=links(r.photo_names);
@@ -331,7 +309,9 @@ function renderFilterSummary(query,excludeKinds,rangeDescriptions){
   if(state.kinds.size||excludeKinds){
     conditions.push(filterGroup(excludeKinds?'排除购买类型':'购买类型',kinds,kindTag));
   }
+  if($('empty-only').checked)addFilter('酒瓶状态',['空瓶']);
   if(state.brands.size)addFilter('品牌',[...state.brands].map(brandLabel));
+  if(state.tagFilter.size)addFilter('标签',[...state.tagFilter]);
   for(const select of filterSelects){
     if(!select.value)continue;
     const label=select.dataset.choice,option=select.querySelector('[data-choice-label]').textContent;
@@ -348,7 +328,10 @@ function clearKinds(){
   $('invert-kind').checked=false;
 }
 function clearFilters(){
+  state.tagFilter.clear();
+  purchaseBatch.drawFilters();
   for(const select of filterSelects)setChoiceValue(select,'');
+  $('empty-only').checked=false;
   document.querySelectorAll('[data-range] input').forEach(i=>i.value='');
   $('query').value='';setChoiceValue($('sort'),'');$('sort-direction').value='asc';brandQuery='';state.brands.clear();clearKinds();
   drawBrandQuery();changeFilter();
@@ -356,16 +339,22 @@ function clearFilters(){
 function changeFilter(){state.page=1;state.expanded=null;state.openGroup=null;run();}
 const scroller = $('scroller');
 const resultTable = scroller.querySelector('table');
+const recordControls = $('record-controls');
 let scrollsHorizontally = false;
+let controlsHeight = 0;
 function alignTableHeader() {
   if (!scrollsHorizontally) return;
   // A horizontal scroll container anchors sticky cells to itself. Offset them by the page scroll.
   const bounds = resultTable.getBoundingClientRect();
-  const maxOffset = bounds.height - resultTable.tHead.offsetHeight;
-  const offset = Math.max(0, Math.min(-bounds.top, maxOffset));
+  const maxOffset = bounds.height - resultTable.tHead.getBoundingClientRect().height;
+  const offset = Math.max(0, Math.min(controlsHeight - bounds.top, maxOffset));
   resultTable.tHead.style.setProperty('--header-offset', offset + 'px');
 }
 function updateTableLayout() {
+  // Keep subpixel heights when the page is zoomed. Rounding to offsetHeight
+  // can leave a strip of the scrolling rows visible between the sticky bars.
+  controlsHeight = recordControls.getBoundingClientRect().height;
+  scroller.style.setProperty('--controls-height', controlsHeight + 'px');
   scrollsHorizontally = resultTable.offsetWidth > scroller.clientWidth;
   scroller.classList.toggle('table-fits', !scrollsHorizontally);
   if (scrollsHorizontally) alignTableHeader();
@@ -374,6 +363,7 @@ function updateTableLayout() {
 const tableSizeObserver = new ResizeObserver(updateTableLayout);
 tableSizeObserver.observe(scroller);
 tableSizeObserver.observe(resultTable);
+tableSizeObserver.observe(recordControls);
 window.addEventListener('scroll', alignTableHeader, {passive:true});
 const backToTop=$('back-to-top');
 function updateBackToTop(){
@@ -473,14 +463,24 @@ const mobilePriceCycle=[
   ['paid_unit_price_cny','desc'],['paid_unit_price_cny','asc'],
   ['','asc']
 ];
+function countEmptyBottles(records) {
+  return records.reduce((total, record) => total + record.emptyBottles.size, 0);
+}
+function updateEmptyBottleCount() {
+  $('empty-bottle-count').textContent = display.format(countEmptyBottles(state.matches));
+}
 function run(){
   const {values,error,descriptions}=ranges();
   $('range-error').hidden=!error;$('range-error').textContent=error;
   const query=$('query').value.trim(),terms=normalize(query).split(/\s+/).filter(Boolean);
   const excludeKinds=$('invert-kind').checked;
+  const emptyOnly=$('empty-only').checked;
   renderFilterSummary(query,excludeKinds,descriptions);
   const vol=$('volume').value, order=$('order').value, cat=$('category').value,year=$('year').value,status=$('capacity-status').value;
+  const tagGroups = [...state.tagFilter].map(name => state.tags.get(name));
   const filtered=error?[]:state.records.filter(x=>{
+    if(tagGroups.length && !tagGroups.some(group => group.has(x.id)))return false;
+    if(emptyOnly && !x.emptyBottles.size)return false;
     if($('photo-status').value&&imageStatus(x.r)!==$('photo-status').value)return false;
     if(!categoryMatches(cat,x.category))return false;
     const matchesKind=!state.kinds.size || state.kinds.has(purchaseFilterKind(x)) || (state.kinds.has(remnantFilter)&&Boolean(x.remnant));
@@ -533,6 +533,11 @@ function run(){
     for(const row of state.displayRows)if(row.items)row.items.sort(compare);
   }
   state.matches=filtered;
+  updateEmptyBottleCount();
+  $('empty-filter-note').hidden=!emptyOnly || !filtered.length;
+  $('empty').textContent = emptyOnly
+    ? '当前筛选条件下没有空瓶。展开购买记录，点击「标为空瓶」即可在这里查看。'
+    : state.records.length ? '没有符合条件的购买记录。' : '这份 CSV 没有购买记录。';
   setChoiceLabel($('brand-choice'),state.brands.size===0?'全部品牌':state.brands.size===1?brandLabel([...state.brands][0]):'已选 '+state.brands.size+' 个品牌');
   for(const btn of $('kind-options').querySelectorAll('button[data-kind]')){
     const kind=btn.dataset.kind;
@@ -634,7 +639,7 @@ function detailsRow(x){
   }
   if(x.canRate)dl.append(ratingEditor(x));
   td.append(dl);
-  if (canRegisterPayout(x) || x.sales.length) td.append(bottleActions(x));
+  if (canTrackBottles(x)) td.append(bottleActions(x, $('empty-only').checked));
   tr.append(td);return tr;
 }
 function originalBottleValue(label,value){
@@ -691,14 +696,35 @@ function appendPurchase(fragment,x,member=false){
       toggle.type='button';toggle.setAttribute('aria-expanded',String(isOpen));toggle.onclick=toggleDetails;
       meta.append(toggle);
     }else if(x.canRate)meta.append(my);
-    if(x.sale)meta.append(badge('净回款 '+formatCents(x.sale.netCents),'proceeds'));
     titleBlock.append(meta);
-    if(x.remnant){
-      const original=node('div',undefined,'original-bottle');
-      original.append(badge('余瓶购入','remnant'));
-      titleBlock.append(original);
+
+    const badges = node('div', undefined, 'purchase-badges');
+    badges.dataset.testid = 'purchase-badges';
+    if($('empty-only').checked){
+      const count = x.items ? countEmptyBottles(x.items) : x.emptyBottles.size;
+      const tag = badge('空瓶 ' + count + ' 瓶');
+      tag.dataset.testid = 'empty-bottle-badge';
+      badges.append(tag);
     }
-    const card=node('div',undefined,'wine-card');card.append(photoBtn,titleBlock);name.append(card);tr.append(name);
+    if (x.sale) {
+      badges.append(editBadge('净回款 ' + formatCents(x.sale.netCents), 'proceeds',
+        '编辑回款', 'payout-dialog', () => payoutEditor.editSales(x.items ?? [x])));
+    }
+    const releases = x.items ? x.items.flatMap(item => item.bottlings) : x.bottlings;
+    const saved = new Set(releases.filter(release => release.repurchase));
+    if (saved.size) {
+      const target = releases[0].targetCents;
+      let label = '值得回购';
+      if (new Set(releases).size > 1) label += ' ' + saved.size + ' 款';
+      else if (target !== null) label += ' · 目标价 ' + formatCents(target);
+      badges.append(editBadge(label, 'repurchase', '编辑回购目标价', 'repurchase-dialog',
+        () => repurchaseList.edit(saved)));
+    }
+    if (x.remnant) badges.append(badge('余瓶购入', 'remnant'));
+    purchaseBatch.appendBadges(badges, x);
+    if (badges.childElementCount) titleBlock.append(badges);
+
+    const card=node('div',undefined,'wine-card');card.append(photoBtn,titleBlock);name.append(card);tr.append(purchaseBatch.selectionCell(x),name);
     const wb=node('td',undefined,'num mobile-score'), wbRefs=ratingLinks(x.r,'column');
     wb.append(wbRefs.hasChildNodes()?wbRefs:'—');
     const personal=node('td',undefined,'num mobile-score');
@@ -746,6 +772,7 @@ function appendPurchase(fragment,x,member=false){
     else if(!x.items&&isOpen)fragment.append(detailsRow(x));
 }
 function renderPage(){
+  purchaseBatch.startPage();
   const rows=state.displayRows;
   const pageSize=$('page-size').value==='all'?Math.max(1,rows.length):Number($('page-size').value);
   state.page=Math.max(1,Math.min(state.page,Math.ceil(rows.length/pageSize)));
@@ -755,11 +782,12 @@ function renderPage(){
   $('showing').textContent=rows.length?'第 '+(start+1)+'–'+end+' 条，共 '+rows.length+' 条':'共 0 条';
   if(rows.length!==state.matches.length)$('showing').textContent+='（'+state.matches.length+' 笔明细）';
   $('prev').disabled=state.page===1;$('next').disabled=end>=rows.length;
+  purchaseBatch.update();
 }
-function displayDB({columns,records},label){
+function displayDB({columns,records,tags = new Map()},label){
   const loaded=columns.length>0;
   if ($('payout-dialog').open) $('payout-dialog').close();
-  markPayoutsExported();
+  markLedgerChangesExported();
   $('new-payout').disabled = !records.some(canRegisterPayout);
   ratingSession?.close();
   ratingSession = createRatingSession(records, rows => {
@@ -768,15 +796,16 @@ function displayDB({columns,records},label){
     }
     showRatingDrafts();
     run();
-  });
+  },tags);
   findRatingDrafts(records);
-  indexBottlings(records);
+  repurchaseList.reset(records);
+  purchaseBatch.reset();
+  state.tags=tags;
   state.columns=columns;state.records=records;
   $('ledger').hidden=!loaded;
   $('upload-view').hidden=loaded;
   document.title=loaded?document.querySelector('#ledger h1').textContent:'上传文件';
   $('upload-error').hidden=true;$('upload-error').textContent='';
-  $('empty').textContent=records.length?'没有符合条件的购买记录。':'这份 CSV 没有购买记录。';
   showProceeds(false);
   buildOptions();clearFilters();$('source').textContent=label;showNotice('');
   updateBackToTop();
@@ -847,7 +876,7 @@ function sumMoney(records,key){
 function detailedReport(records){
   const columns=state.columns;
   const totals=new Map([['name','合计'],['name_zh','合计'],['amount_cny',sumMoney(records,'amount').toFixed(2)],['paid_amount_cny',sumMoney(records,'paid').toFixed(2)]]);
-  return [...databaseRows({records}),columns.map(c=>totals.get(c)??'')];
+  return [...databaseRows({records}, {includeRepurchases:false}),columns.map(c=>totals.get(c)??'')];
 }
 function subtotalReport(records){
   const orderSizes=new Map(), orders=new Map(), rows=[];
@@ -920,7 +949,7 @@ scoreOptions.onsubmit=event=>{
 };
 $('export-all').onclick = () => {
   downloadDatabase(state);
-  markPayoutsExported();
+  markLedgerChangesExported();
 };
 $('export').onclick = () => $('export-dialog').showModal();
 $('export-options').onsubmit = event => {
@@ -947,6 +976,7 @@ for(const button of document.querySelectorAll('.clear-search')){
   };
 }
 $('invert-kind').onchange=changeFilter;
+$('empty-only').onchange=changeFilter;
 $('reset-kinds').onclick=()=>{
   clearKinds();changeFilter();
   $('kind-options').querySelector('button').focus({preventScroll:true});

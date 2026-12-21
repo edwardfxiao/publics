@@ -35,7 +35,7 @@
     const database = parseDB(text);
     const next = buildRanking(database, name);
     ratingSession?.close();
-    ratingSession = createRatingSession(database.records, () => displayRanking(buildRanking(database, name)));
+    ratingSession = createRatingSession(database.records, () => displayRanking(buildRanking(database, name)), database.tags);
     if (scores) ratingSession.connect(scores);
     displayRanking(next);
   }

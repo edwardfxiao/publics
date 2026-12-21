@@ -96,6 +96,31 @@ function ledgerBottleCode(record, number) {
   return record.id + '-' + String(number).padStart(2,'0');
 }
 
+function isBottlePurchase(record) {
+  return record.kind === '整瓶' || Boolean(record.remnant);
+}
+
+function canTrackBottles(record) {
+  return (isBottlePurchase(record) || record.sales.length > 0) && bottleCountFor(record) > 0;
+}
+
+function checkBottleNumber(record, number) {
+  if (!Number.isSafeInteger(number) || number < 1 || number > bottleCountFor(record)) {
+    throw Error('瓶号超出本笔购入数量。');
+  }
+}
+
+// Finishing a bottle affects availability only. It has no financial fields.
+function setBottleEmpty(record, number, empty) {
+  checkBottleNumber(record, number);
+  if (!isBottlePurchase(record)) throw Error('此购买类型不支持标记空瓶。');
+  if (empty && record.sales.some(sale => sale.number === number)) {
+    throw Error('已登记回款的酒瓶不能标为空瓶。');
+  }
+  if (empty) record.emptyBottles.add(number);
+  else record.emptyBottles.delete(number);
+}
+
 function updateRecordSales(record, sales) {
   record.sales = sales.sort((a,b) => a.number-b.number);
   record.sale = sales.length ? {
@@ -109,9 +134,8 @@ function updateRecordSales(record, sales) {
 }
 
 function setBottlePayout(record, number, fields) {
-  if (!Number.isSafeInteger(number) || number < 1 || number > bottleCountFor(record)) {
-    throw Error('瓶号超出本笔购入数量。');
-  }
+  checkBottleNumber(record, number);
+  if (fields && record.emptyBottles.has(number)) throw Error('请先撤销空瓶标记，再登记回款。');
   const sales = record.sales.filter(sale => sale.number !== number);
   if (fields) {
     const saved = Object.fromEntries(payoutFields.map(key => [key,fields[key] ?? '']));
