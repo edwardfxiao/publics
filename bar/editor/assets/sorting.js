@@ -1,0 +1,1 @@
+"use strict";function nextSortDirection(e,r="desc"){return e?e===r?"desc"===r?"asc":"desc":"":r}function compareSortValues(e,r,n,u){if(null==e||null==r)return Number(null==e)-Number(null==r);let t="number"==typeof e?e-r:u.compare(e,r);return n?t:-t}
